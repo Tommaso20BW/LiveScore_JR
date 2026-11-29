@@ -28,14 +28,14 @@ class CopyTextTest(unittest.TestCase):
                          'FINE PRIMO TEMPO 🏁\n\n#Juventus 0-0 #Venezia\n\n🇮🇹 #JuveVenezia')
         self.assertEqual(copy_text.plain(text), 'FINE PRIMO TEMPO 🏁\n\nJuventus 0-0 Venezia\n\n🇮🇹 #JuveVenezia')
 
-    def test_telegram_text_then_x_box_as_reply(self):
+    def test_only_x_text(self):
         post = mock.Mock(return_value=mock.Mock(status_code=200, json=lambda: {'result': {'message_id': 55}}))
         text = FT.replace('🇪🇺', '<tg-emoji emoji-id="1">🇪🇺</tg-emoji>')
         copy_text.send(post, '123', text, 'Juventus', 'Omonia')
-        tg, xb = [c.kwargs['payload'] for c in post.call_args_list]
-        self.assertEqual((tg['chat_id'], tg['text']), ('123', text))        # come sul canale, senza scritte
+        [xb] = [c.kwargs['payload'] for c in post.call_args_list]          # niente testo Telegram, solo X
+        self.assertEqual(xb['chat_id'], '123')
         self.assertTrue(xb['text'].startswith('FINE PARTITA 🏁\n\n#Juventus 4-1 #Omonia'))
-        self.assertEqual(xb['reply_parameters']['message_id'], 55)          # X in risposta
+        self.assertNotIn('reply_parameters', xb)
 
     def test_no_chat_no_messages_and_errors_never_raise(self):
         post = mock.Mock(side_effect=RuntimeError('rete giù'))

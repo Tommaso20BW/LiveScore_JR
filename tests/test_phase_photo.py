@@ -247,12 +247,12 @@ class BotJrCopyTests(unittest.TestCase):
         deleted = [b for b in self.calls(desk, 'deleteMessage') if b['chat_id'] == '99']
         self.assertEqual([b['message_id'] for b in deleted], [copy_id, x_id])
 
-    def test_photo_caption_is_telegram_text_and_x_replies(self):
+    def test_photo_without_caption_and_x_replies(self):
         desk = self.make()
         with patch.object(desk, '_draw', return_value=b'png'):
             desk._sync_copy('half', True)
             photo = self.calls(desk, 'sendPhoto')[0]
-            self.assertTrue(photo['caption'].startswith('<b>FINE PRIMO TEMPO 🏁</b>'))    # foto + testo Telegram
+            self.assertNotIn('caption', photo)                 # solo la grafica, niente testo Telegram
             copy_id = desk.slots['half']['copy_id']
             texts = [b for b in self.calls(desk, 'sendMessage') if b['chat_id'] == '99']
             self.assertEqual(len(texts), 1)                # solo X, niente testo Telegram a parte
@@ -264,7 +264,7 @@ class BotJrCopyTests(unittest.TestCase):
                 desk.update(SimpleNamespace(**{**vars(ctx()), 'g_home': 2}))
             desk._sync_copy('half', False)
             media = json.loads(self.calls(desk, 'editMessageMedia')[-1]['media'])
-            self.assertIn('2</b>-0', media['caption'])        # didascalia aggiornata
+            self.assertNotIn('caption', media)                 # grafica aggiornata, sempre senza didascalia
             edits = [b for b in self.calls(desk, 'editMessageText') if b['chat_id'] == '99']
             self.assertEqual([b['message_id'] for b in edits], [x_id])
             self.assertIn('#Juventus 2-0 #Inter', edits[0]['text'])
@@ -272,12 +272,12 @@ class BotJrCopyTests(unittest.TestCase):
             channel = ('<b>FINE PRIMO TEMPO 🏁</b>\n\n<b>Juventus 2</b>-0 Inter\n'
                        '⚽️ <i>3\' Yildiz, 9\' Yildiz</i>\n\n🇮🇹 #JuveInter')
             self.assertTrue(desk.final_text('half', channel))
-            self.assertEqual(self.calls(desk, 'editMessageCaption')[-1]['caption'], channel)
+            self.assertEqual(self.calls(desk, 'editMessageCaption'), [])
             x_last = [b for b in self.calls(desk, 'editMessageText') if b['chat_id'] == '99'][-1]
             self.assertIn("⚽️ 3' #Yildiz, 9' #Yildiz", x_last['text'])
-            desk._sync_copy('half', True)                  # dopo il testo vero la didascalia resta quella
+            desk._sync_copy('half', True)                  # dopo il testo vero X resta quello
             media = json.loads(self.calls(desk, 'editMessageMedia')[-1]['media'])
-            self.assertEqual(media['caption'], channel)
+            self.assertNotIn('caption', media)
             self.assertEqual([b for b in self.calls(desk, 'editMessageText') if b['chat_id'] == '99'][-1], x_last)
 
         desk.finish()                                      # a fine partita via grafica e testo per X
@@ -287,8 +287,9 @@ class BotJrCopyTests(unittest.TestCase):
     def test_final_text_without_early_copy_sent_now_and_deleted_at_end(self):
         desk = make_desk(bot_chat_id='99')
         self.assertTrue(desk.final_text('half', '<b>FINE PRIMO TEMPO 🏁</b>'))
-        self.assertEqual(len(self.calls(desk, 'sendMessage')), 2)
-        ids = [desk.slots['half']['text_id'], desk.slots['half']['x_id']]
+        [sent] = self.calls(desk, 'sendMessage')               # senza grafica: solo il testo per X
+        self.assertNotIn('reply_parameters', sent)
+        ids = [desk.slots['half']['x_id']]
         desk.finish()
         self.assertEqual([b['message_id'] for b in self.calls(desk, 'deleteMessage') if b['chat_id'] == '99'], ids)
         self.assertFalse(make_desk(bot_chat_id='').final_text('half', 'x'))

@@ -1,6 +1,5 @@
-"""Testi pronti da copiare su Bot JR dopo HALF / END / FULL TIME, senza scritte sopra:
-prima il testo del canale così com'è (IG/Telegram, emoji personalizzate comprese), poi in risposta
-il testo per X come testo normale.
+"""Testo pronto da copiare su Bot JR dopo HALF / END / FULL TIME, senza scritte sopra: solo il testo
+per X come testo normale, in risposta alla grafica (che parte senza didascalia).
 Il testo per X segue i post di @Juventus_Reborn: squadre, marcatori e competizione con l'hashtag,
 emoji normali, niente grassetto:
 
@@ -66,19 +65,13 @@ def reply_to(message_id) -> dict:
 
 
 def send(post, chat_id, text: str, home: str, away: str) -> None:
-    """Manda su Bot JR i testi da copiare (Telegram, poi X in risposta). Non ferma mai il live."""
+    """Manda su Bot JR solo il testo per X. Non ferma mai il live."""
     if not chat_id or not text:
         return
     try:
-        tg_body, x_body = messages(text, home, away)
-        r = post('sendMessage', payload={'chat_id': chat_id, 'text': tg_body,
-                                         'parse_mode': 'HTML', 'disable_web_page_preview': True})
-        if r is None or r.status_code != 200:
-            log_line('WARN', 'TELEGRAM', 'Testi da copiare non inviati su Bot JR')
-            return
+        _, x_body = messages(text, home, away)
         r = post('sendMessage', payload={'chat_id': chat_id, 'text': x_body, 'parse_mode': 'HTML',
-                                         'disable_web_page_preview': True,
-                                         **reply_to(r.json()['result']['message_id'])})
+                                         'disable_web_page_preview': True})
         if r is None or r.status_code != 200:
             log_line('WARN', 'TELEGRAM', 'Testo per X non inviato su Bot JR')
     except Exception as exc:  # noqa: BLE001 - i testi da copiare non devono fermare la diretta

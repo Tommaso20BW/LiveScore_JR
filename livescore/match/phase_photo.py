@@ -749,10 +749,9 @@ class Desk:
                 with self.render_lock:
                     image = self._draw(slot, Path(confirmed["layers"]))
                 with self.lock:
-                    # didascalia = testo IG/Telegram (quello vero dopo il fischio, prima quello di adesso)
+                    # testo per X (quello vero dopo il fischio, prima quello di adesso)
                     text = state["final_text"] or self.texts.get(slot, "")
-                caption = text.strip() or f"{SLOT_TITLE[slot]}\n{self._score_line()}"
-                new_id = self._publish_copy(chat, copy_id, caption, image)
+                new_id = self._publish_copy(chat, copy_id, image)
                 with self.lock:
                     state["copy_id"], state["copy_score"] = new_id, score
                 log_line("INFO", "PHOTO", f"{SLOT_TITLE[slot]}: copia su Bot JR "
@@ -763,12 +762,11 @@ class Desk:
             log_line("WARN", "PHOTO", f"Copia Bot JR {slot} non aggiornata: {type(exc).__name__}: {exc}")
 
     # ------------------------------------------------------------------
-    # Testi da copiare: la didascalia della copia e' il testo IG/Telegram, X arriva in risposta
+    # Testi da copiare: solo la grafica (senza didascalia) e, in risposta, il testo per X
     # ------------------------------------------------------------------
     def _publish_text(self, chat: str, slot: str, text: str, *, final: bool = False) -> bool:
-        """Testo per X come testo normale, in risposta alla copia della grafica (che ha come didascalia il
-        testo IG/Telegram). Senza copia: prima il testo IG/Telegram, poi X in risposta a quello.
-        Dopo il testo vero del canale (final) non si toccano piu'. True se ci sono."""
+        """Testo per X come testo normale, in risposta alla copia della grafica (senza didascalia).
+        Senza copia: solo il testo per X. Dopo il testo vero del canale (final) non si tocca piu'."""
         from livescore.core import team_names
         from livescore.telegram import copy_text
         with self.lock:
@@ -778,29 +776,17 @@ class Desk:
             if final:
                 state["final_text"] = text
             copy_id, text_id, x_id, anchor = state["copy_id"], state["text_id"], state["x_id"], state["x_anchor"]
-        tg_body, x_body = copy_text.messages(text, team_names.translate_team(self.match.get("home_name", "")),
-                                             team_names.translate_team(self.match.get("away_name", "")))
-        if copy_id:
-            if final:
-                self._edit_caption(chat, copy_id, tg_body)
-            new_anchor = copy_id
-        else:
-            new_anchor = text_id = self._upsert_text(chat, text_id, tg_body)
-        if new_anchor != anchor:
-            x_id = None                     # messaggio nuovo: anche X riparte, in risposta a quello
-        x_id = self._upsert_text(chat, x_id, x_body, copy_text.reply_to(new_anchor))
+        _, x_body = copy_text.messages(text, team_names.translate_team(self.match.get("home_name", "")),
+                                       team_names.translate_team(self.match.get("away_name", "")))
+        new_anchor = copy_id
+        if x_id and new_anchor != anchor:   # grafica nuova: X riparte in risposta a quella, il vecchio via
+            self._delete_copy(x_id)
+            x_id = None
+        x_id = self._upsert_text(chat, x_id, x_body, copy_text.reply_to(new_anchor) if new_anchor else None)
         with self.lock:
             state["text_id"], state["x_id"], state["x_anchor"] = text_id, x_id, new_anchor
             state["text_final"] = state["text_final"] or final
         return True
-
-    def _edit_caption(self, chat: str, message_id, caption: str) -> None:
-        try:
-            self._call("editMessageCaption", {"chat_id": chat, "message_id": message_id,
-                                              "caption": caption, "parse_mode": "HTML"})
-        except RuntimeError as exc:
-            if "not modified" not in str(exc).lower():
-                raise
 
     def _upsert_text(self, chat: str, message_id, body: str, extra: dict | None = None) -> int:
         """Modifica il messaggio (se c'e' ancora) o ne manda uno nuovo; torna il suo id."""
@@ -829,10 +815,10 @@ class Desk:
         with self.sync_lock:
             return self._publish_text(chat, slot, text, final=True)
 
-    def _publish_copy(self, chat: str, copy_id, caption: str, image: bytes) -> int | None:
+    def _publish_copy(self, chat: str, copy_id, image: bytes) -> int | None:
+        """Solo la grafica, senza didascalia: il testo per X arriva in risposta."""
         if copy_id:
-            media = json.dumps({"type": "photo", "media": "attach://photo",
-                                "caption": caption, "parse_mode": "HTML"})
+            media = json.dumps({"type": "photo", "media": "attach://photo"})
             try:
                 self._call_files("editMessageMedia",
                                  {"chat_id": chat, "message_id": copy_id, "media": media},
@@ -845,8 +831,7 @@ class Desk:
                 if "not found" not in text and "can't be edited" not in text:
                     raise
                 # Messaggio cancellato a mano su Bot JR: se ne manda uno nuovo.
-        result = self._call_files("sendPhoto",
-                                  {"chat_id": chat, "caption": caption, "parse_mode": "HTML"},
+        result = self._call_files("sendPhoto", {"chat_id": chat},
                                   {"photo": ("phase.png", image, "image/png")})
         return int(result["message_id"])
 
