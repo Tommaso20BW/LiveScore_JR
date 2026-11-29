@@ -749,43 +749,59 @@ class Desk:
                 with self.render_lock:
                     image = self._draw(slot, Path(confirmed["layers"]))
                 with self.lock:
-                    # testo per X (quello vero dopo il fischio, prima quello di adesso)
+                    # didascalia = testo per X (quello vero dopo il fischio, prima quello di adesso)
                     text = state["final_text"] or self.texts.get(slot, "")
-                new_id = self._publish_copy(chat, copy_id, image)
+                    x_id = state["x_id"]
+                new_id = self._publish_copy(chat, copy_id, self._x_body(text), image)
                 with self.lock:
-                    state["copy_id"], state["copy_score"] = new_id, score
+                    state["copy_id"], state["copy_score"], state["x_id"] = new_id, score, None
+                if x_id:            # testo per X mandato da solo prima della grafica: ora sta nella didascalia
+                    self._delete_copy(x_id)
                 log_line("INFO", "PHOTO", f"{SLOT_TITLE[slot]}: copia su Bot JR "
                          f"{'aggiornata' if copy_id and new_id == copy_id else 'inviata'}")
-                if text:
-                    self._publish_text(chat, slot, text)
         except Exception as exc:
             log_line("WARN", "PHOTO", f"Copia Bot JR {slot} non aggiornata: {type(exc).__name__}: {exc}")
 
     # ------------------------------------------------------------------
-    # Testi da copiare: solo la grafica (senza didascalia) e, in risposta, il testo per X
+    # Testo da copiare: un solo messaggio, la grafica con il testo per X come didascalia
     # ------------------------------------------------------------------
-    def _publish_text(self, chat: str, slot: str, text: str, *, final: bool = False) -> bool:
-        """Testo per X come testo normale, in risposta alla copia della grafica (senza didascalia).
-        Senza copia: solo il testo per X. Dopo il testo vero del canale (final) non si tocca piu'."""
+    def _x_body(self, text: str) -> str:
         from livescore.core import team_names
         from livescore.telegram import copy_text
+        if not str(text or "").strip():
+            return ""
+        return copy_text.messages(text, team_names.translate_team(self.match.get("home_name", "")),
+                                  team_names.translate_team(self.match.get("away_name", "")))[1]
+
+    def _publish_text(self, chat: str, slot: str, text: str, *, final: bool = False) -> bool:
+        """Testo per X nella didascalia della copia della grafica. Senza copia: il testo per X da solo.
+        Dopo il testo vero del canale (final) non si tocca piu'. True se c'e'."""
         with self.lock:
             state = self.slots[slot]
             if state["text_final"] and not final:
                 return True
             if final:
                 state["final_text"] = text
-            copy_id, text_id, x_id, anchor = state["copy_id"], state["text_id"], state["x_id"], state["x_anchor"]
-        _, x_body = copy_text.messages(text, team_names.translate_team(self.match.get("home_name", "")),
-                                       team_names.translate_team(self.match.get("away_name", "")))
-        new_anchor = copy_id
-        if x_id and new_anchor != anchor:   # grafica nuova: X riparte in risposta a quella, il vecchio via
-            self._delete_copy(x_id)
-            x_id = None
-        x_id = self._upsert_text(chat, x_id, x_body, copy_text.reply_to(new_anchor) if new_anchor else None)
+            copy_id, x_id = state["copy_id"], state["x_id"]
+        body = self._x_body(text)
+        if not (copy_id and self._edit_caption(chat, copy_id, body)):
+            x_id = self._upsert_text(chat, x_id, body)
         with self.lock:
-            state["text_id"], state["x_id"], state["x_anchor"] = text_id, x_id, new_anchor
+            state["x_id"] = x_id
             state["text_final"] = state["text_final"] or final
+        return True
+
+    def _edit_caption(self, chat: str, message_id, caption: str) -> bool:
+        """False se la copia non c'e' piu' (cancellata a mano su Bot JR)."""
+        try:
+            self._call("editMessageCaption", {"chat_id": chat, "message_id": message_id,
+                                              "caption": caption, "parse_mode": "HTML"})
+        except RuntimeError as exc:
+            why = str(exc).lower()
+            if "not found" in why or "can't be edited" in why:
+                return False
+            if "not modified" not in why:
+                raise
         return True
 
     def _upsert_text(self, chat: str, message_id, body: str, extra: dict | None = None) -> int:
@@ -815,10 +831,11 @@ class Desk:
         with self.sync_lock:
             return self._publish_text(chat, slot, text, final=True)
 
-    def _publish_copy(self, chat: str, copy_id, image: bytes) -> int | None:
-        """Solo la grafica, senza didascalia: il testo per X arriva in risposta."""
+    def _publish_copy(self, chat: str, copy_id, caption: str, image: bytes) -> int | None:
+        """La grafica con il testo per X come didascalia, in un solo messaggio."""
+        text = {"caption": caption, "parse_mode": "HTML"} if caption else {}
         if copy_id:
-            media = json.dumps({"type": "photo", "media": "attach://photo"})
+            media = json.dumps({"type": "photo", "media": "attach://photo", **text})
             try:
                 self._call_files("editMessageMedia",
                                  {"chat_id": chat, "message_id": copy_id, "media": media},
@@ -831,7 +848,7 @@ class Desk:
                 if "not found" not in text and "can't be edited" not in text:
                     raise
                 # Messaggio cancellato a mano su Bot JR: se ne manda uno nuovo.
-        result = self._call_files("sendPhoto", {"chat_id": chat},
+        result = self._call_files("sendPhoto", {"chat_id": chat, **text},
                                   {"photo": ("phase.png", image, "image/png")})
         return int(result["message_id"])
 

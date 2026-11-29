@@ -1,5 +1,5 @@
 """Testo pronto da copiare su Bot JR dopo HALF / END / FULL TIME, senza scritte sopra: solo il testo
-per X come testo normale, in risposta alla grafica (che parte senza didascalia).
+per X come testo normale, nella didascalia della grafica (un solo messaggio).
 Il testo per X segue i post di @Juventus_Reborn: squadre, marcatori e competizione con l'hashtag,
 emoji normali, niente grassetto:
 
