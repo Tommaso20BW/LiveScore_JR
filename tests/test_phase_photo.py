@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
@@ -300,6 +301,95 @@ class BotJrCopyTests(unittest.TestCase):
         desk.finish()
         self.assertEqual([b['message_id'] for b in self.calls(desk, 'deleteMessage') if b['chat_id'] == '99'], ids)
         self.assertFalse(make_desk(bot_chat_id='').final_text('half', 'x'))
+
+    def test_share_button_under_copy(self):
+        desk = self.make()
+        with patch.object(desk, '_draw', return_value=b'png'):
+            desk._sync_copy('half', True)
+        markup = json.loads(self.calls(desk, 'sendPhoto')[0]['reply_markup'])
+        [[button]] = markup['inline_keyboard']
+        self.assertEqual(button['text'], pp.SHARE_LABEL)
+        url = button['web_app']['url']                     # chat privata: si apre come Mini App
+        self.assertTrue(url.startswith('https://example.org/app/condividi.html?api=http%3A%2F%2F127.0.0.1%3A1'))
+        self.assertIn(f'session={desk.session}', url)
+        self.assertIn('slot=half', url)
+        self.assertEqual(desk.share_image('half'), b'png')
+        info = desk.share_info('half')
+        self.assertTrue(info['text'].startswith('FINE PRIMO TEMPO 🏁\n\n#Juventus 1-0 #Inter'))
+
+        channel = '<b>FINE PRIMO TEMPO 🏁</b>\n\nJuventus 1-0 Inter\n⚽️ <i>3\' Yildiz</i>\n\n🇮🇹 #JuveInter & co'
+        desk.final_text('half', channel)
+        cap = self.calls(desk, 'editMessageCaption')[-1]
+        self.assertEqual(cap['reply_markup'], markup)      # il tasto resta anche dopo il testo vero
+        self.assertIn('&amp; co', cap['caption'])
+        text = desk.share_info('half')['text']
+        self.assertIn("⚽️ 3' #Yildiz", text)
+        self.assertIn('& co', text)                        # testo normale, non HTML
+        self.assertNotIn('&amp;', text)
+
+        desk.match['home_goals'] = 2                       # nuova grafica: il tasto resta
+        with patch.object(desk, '_draw', return_value=b'png2'):
+            desk._sync_copy('half', False)
+        self.assertEqual(desk.share_image('half'), b'png2')
+        edit = self.calls(desk, 'editMessageMedia')[-1]
+        self.assertEqual(json.loads(edit['reply_markup']), markup)
+        desk.finish()
+        with self.assertRaises(ValueError):
+            desk.share_info('half')
+
+    def test_share_link_in_groups_and_none_without_server(self):
+        desk = make_desk(bot_chat_id='-100123')
+        desk.slots['half']['confirmed'] = {'layers': 'L', 'request': {}, 'ids': []}
+        with patch.object(desk, '_draw', return_value=b'png'):
+            desk._sync_copy('half', True)
+        [[button]] = json.loads(self.calls(desk, 'sendPhoto')[0]['reply_markup'])['inline_keyboard']
+        self.assertIn('condividi.html?', button['url'])     # nei gruppi le Mini App non vanno: link
+        self.assertNotIn('web_app', button)
+        desk.direct_url = ''
+        self.assertIsNone(desk._share_keyboard('99', 'half'))
+
+    def test_copy_sent_without_button_if_telegram_refuses_it(self):
+        desk = self.make()
+        calls = desk.http.calls
+
+        def post(url, json=None, data=None, files=None, timeout=None):
+            method = url.rsplit('/', 1)[-1]
+            body = json if json is not None else data
+            calls.append((method, body))
+            if 'reply_markup' in body:
+                return Mock(status_code=400, json=lambda: {'ok': False, 'description': 'Bad Request: BUTTON_TYPE_INVALID'})
+            return Mock(status_code=200, json=lambda: {'ok': True, 'result': {'message_id': 50}})
+
+        desk.http.post = post
+        with patch.object(desk, '_draw', return_value=b'png'):
+            desk._sync_copy('half', True)
+        sent = self.calls(desk, 'sendPhoto')
+        self.assertEqual(len(sent), 2)
+        self.assertNotIn('reply_markup', sent[1])
+        self.assertEqual(desk.slots['half']['copy_id'], 50)
+
+    def test_share_endpoints(self):
+        desk = make_desk(bot_chat_id='99')
+        with patch.object(pp, '_warm_up_cutout'):
+            desk.start()
+        try:
+            base = f'http://127.0.0.1:{desk.server.server_address[1]}'
+            q = f'session={desk.session}&slot=half'
+            with self.assertRaises(urllib.error.HTTPError) as err:      # grafica non ancora pronta
+                urllib.request.urlopen(f'{base}/share?{q}', timeout=10)
+            self.assertEqual(err.exception.code, 404)
+            desk.slots['half']['copy_png'], desk.slots['half']['share_text'] = b'\x89PNG..', 'Ciao & co'
+            with urllib.request.urlopen(f'{base}/share?{q}', timeout=10) as response:
+                self.assertEqual(response.headers['Access-Control-Allow-Origin'], '*')
+                self.assertEqual(json.loads(response.read())['text'], 'Ciao & co')
+            with urllib.request.urlopen(f'{base}/share.png?{q}', timeout=10) as response:
+                self.assertEqual(response.read(), b'\x89PNG..')
+            with self.assertRaises(urllib.error.HTTPError) as err:
+                urllib.request.urlopen(f'{base}/share.png?session=no&slot=half', timeout=10)
+            self.assertEqual(err.exception.code, 403)
+        finally:
+            desk.server.shutdown()
+            desk.server = None
 
     def test_no_copy_without_bot_chat(self):
         desk = make_desk(bot_chat_id='')

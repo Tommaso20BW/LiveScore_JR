@@ -10,6 +10,8 @@ Appena confermi la foto la grafica parte subito anche su Bot JR (TELEGRAM_TO_BOT
 la puoi pubblicare altrove senza aspettare il fischio. Fino a quando il bot non pubblica
 davvero lo stato sul canale puoi cambiare la foto (il pulsante resta in chat) e, se cambia
 il risultato, la grafica su Bot JR viene rigenerata e modificata sullo stesso messaggio.
+Sotto la copia c'e' il tasto Condividi: apre una pagina (condividi.html, accanto alla Mini App)
+con la grafica e il testo per X presi da qui, e un tocco apre il menu Condividi del telefono.
 A fine partita le copie su Bot JR vengono cancellate.
 
 Tre "slot", uno per ogni avviso:
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 import atexit
 import hashlib
+import html
 import io
 import json
 import math
@@ -37,7 +40,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import requests
 
@@ -67,6 +70,9 @@ SLOT_NOTE = {
 }
 # Copia della grafica su Bot JR alla conferma. La simulazione la spegne: li' non serve.
 BOT_COPY = True
+# Pagina del tasto Condividi, accanto alla Mini App (stesso sito).
+SHARE_PAGE = "condividi.html"
+SHARE_LABEL = "📤 Condividi"
 MAX_PHOTOS = 10
 MAX_PHOTO_BYTES = 12 * 1024 * 1024
 PHOTO_ID = re.compile(r"[0-9a-f]{16}")
@@ -146,7 +152,8 @@ class Desk:
                              "wait_started": None, "expired": False, "reminded": False,
                              "copy_id": None, "copy_score": None,
                              "text_id": None, "x_id": None, "x_anchor": None,
-                             "text_final": False, "final_text": None}
+                             "text_final": False, "final_text": None,
+                             "copy_png": None, "share_text": ""}
                       for slot in PROMPT_AT}
         self.match: dict = {}
         self.texts: dict[str, str] = {}      # slot -> testo della fase come uscirebbe ora sul canale
@@ -375,6 +382,36 @@ class Desk:
                       "session": self.session, "direct": f"{self.base_url}/submit"})
         return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
 
+    def share_url(self, slot: str) -> str:
+        """Pagina Condividi: prende grafica e testo per X da questo server ('' senza server)."""
+        if not self.base_url:
+            return ""
+        query = urlencode({"api": self.base_url, "slot": slot, "session": self.session})
+        return f"{urljoin(self.webapp_url, SHARE_PAGE)}?{query}"
+
+    def _share_keyboard(self, chat: str, slot: str) -> dict | None:
+        """Tasto Condividi: Mini App in chat privata, link nei gruppi (li' le Mini App non vanno)."""
+        url = self.share_url(slot)
+        if not url:
+            return None
+        button = {"text": SHARE_LABEL, "url": url} if str(chat).startswith("-") \
+            else {"text": SHARE_LABEL, "web_app": {"url": url}}
+        return {"inline_keyboard": [[button]]}
+
+    def share_info(self, slot: str) -> dict:
+        with self.lock:
+            state = self.slots[slot]
+            if not state["copy_png"]:
+                raise ValueError("Grafica non piu' disponibile.")
+            return {"title": SLOT_TITLE[slot], "text": state["share_text"]}
+
+    def share_image(self, slot: str) -> bytes:
+        with self.lock:
+            image = self.slots[slot]["copy_png"]
+        if not image:
+            raise ValueError("Grafica non piu' disponibile.")
+        return image
+
     def finish(self) -> None:
         """Fine partita: via pulsanti, avvisi, tunnel e foto."""
         with self.lock:
@@ -387,6 +424,7 @@ class Desk:
                 state["copy_score"] = None
                 state["text_id"], state["x_id"], state["x_anchor"] = None, None, None
                 state["text_final"], state["final_text"] = False, None
+                state["copy_png"], state["share_text"] = None, ""
         for message_id in messages:
             try:
                 self._call("deleteMessage", {"chat_id": self.chat_id, "message_id": message_id})
@@ -752,9 +790,11 @@ class Desk:
                     # didascalia = testo per X (quello vero dopo il fischio, prima quello di adesso)
                     text = state["final_text"] or self.texts.get(slot, "")
                     x_id = state["x_id"]
-                new_id = self._publish_copy(chat, copy_id, self._x_body(text), image)
+                body = self._x_body(text)
+                new_id = self._publish_copy(chat, copy_id, body, image, self._share_keyboard(chat, slot))
                 with self.lock:
                     state["copy_id"], state["copy_score"], state["x_id"] = new_id, score, None
+                    state["copy_png"], state["share_text"] = image, html.unescape(body)
                 if x_id:            # testo per X mandato da solo prima della grafica: ora sta nella didascalia
                     self._delete_copy(x_id)
                 log_line("INFO", "PHOTO", f"{SLOT_TITLE[slot]}: copia su Bot JR "
@@ -784,18 +824,34 @@ class Desk:
                 state["final_text"] = text
             copy_id, x_id = state["copy_id"], state["x_id"]
         body = self._x_body(text)
-        if not (copy_id and self._edit_caption(chat, copy_id, body)):
+        if copy_id and self._edit_caption(chat, copy_id, body, self._share_keyboard(chat, slot)):
+            with self.lock:
+                state["share_text"] = html.unescape(body)        # il tasto Condividi prende questo
+        else:
             x_id = self._upsert_text(chat, x_id, body)
         with self.lock:
             state["x_id"] = x_id
             state["text_final"] = state["text_final"] or final
         return True
 
-    def _edit_caption(self, chat: str, message_id, caption: str) -> bool:
+    def _with_keyboard(self, send, keyboard: dict | None, *, form: bool = False):
+        """Manda col tasto Condividi; se Telegram non accetta il tasto, senza (la copia arriva lo stesso)."""
+        if keyboard:
+            try:
+                return send({"reply_markup": json.dumps(keyboard) if form else keyboard})
+            except RuntimeError as exc:
+                why = str(exc).lower()
+                if "button" not in why and "web_app" not in why and "web app" not in why:
+                    raise
+                log_line("WARN", "PHOTO", f"Tasto Condividi non accettato: {exc}")
+        return send({})
+
+    def _edit_caption(self, chat: str, message_id, caption: str, keyboard: dict | None = None) -> bool:
         """False se la copia non c'e' piu' (cancellata a mano su Bot JR)."""
         try:
-            self._call("editMessageCaption", {"chat_id": chat, "message_id": message_id,
-                                              "caption": caption, "parse_mode": "HTML"})
+            self._with_keyboard(lambda extra: self._call("editMessageCaption", {
+                "chat_id": chat, "message_id": message_id, "caption": caption, "parse_mode": "HTML", **extra}),
+                keyboard)
         except RuntimeError as exc:
             why = str(exc).lower()
             if "not found" in why or "can't be edited" in why:
@@ -831,15 +887,17 @@ class Desk:
         with self.sync_lock:
             return self._publish_text(chat, slot, text, final=True)
 
-    def _publish_copy(self, chat: str, copy_id, caption: str, image: bytes) -> int | None:
-        """La grafica con il testo per X come didascalia, in un solo messaggio."""
+    def _publish_copy(self, chat: str, copy_id, caption: str, image: bytes,
+                      keyboard: dict | None = None) -> int | None:
+        """La grafica con il testo per X come didascalia, in un solo messaggio (col tasto Condividi)."""
         text = {"caption": caption, "parse_mode": "HTML"} if caption else {}
+        photo = lambda: {"photo": ("phase.png", image, "image/png")}        # noqa: E731
         if copy_id:
             media = json.dumps({"type": "photo", "media": "attach://photo", **text})
             try:
-                self._call_files("editMessageMedia",
-                                 {"chat_id": chat, "message_id": copy_id, "media": media},
-                                 {"photo": ("phase.png", image, "image/png")})
+                self._with_keyboard(lambda extra: self._call_files(
+                    "editMessageMedia", {"chat_id": chat, "message_id": copy_id, "media": media, **extra},
+                    photo()), keyboard, form=True)
                 return copy_id
             except RuntimeError as exc:
                 text = str(exc).lower()
@@ -848,8 +906,8 @@ class Desk:
                 if "not found" not in text and "can't be edited" not in text:
                     raise
                 # Messaggio cancellato a mano su Bot JR: se ne manda uno nuovo.
-        result = self._call_files("sendPhoto", {"chat_id": chat, **text},
-                                  {"photo": ("phase.png", image, "image/png")})
+        result = self._with_keyboard(lambda extra: self._call_files(
+            "sendPhoto", {"chat_id": chat, **text, **extra}, photo()), keyboard, form=True)
         return int(result["message_id"])
 
     def restore_state(self, slot: str) -> dict | None:
@@ -966,6 +1024,10 @@ class _Handler(BaseHTTPRequestHandler):
                 self._bytes(self.desk.clean_image(query.get("id", "")), "image/jpeg")
             elif path == "/photo":
                 self._bytes(self.desk.preview_image(query.get("id", ""), person=False), "image/jpeg")
+            elif path == "/share":                 # pagina Condividi: testo per X della copia su Bot JR
+                self._json(200, {"ok": True, **self.desk.share_info(self._slot(query))})
+            elif path == "/share.png":             # ...e la sua grafica
+                self._bytes(self.desk.share_image(self._slot(query)))
             else:
                 self._json(404, {"ok": False, "error": "Endpoint non valido."})
         except ValueError as exc:
