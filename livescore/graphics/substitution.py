@@ -2,8 +2,8 @@
 
 - In alto il quadrato IN (pieno, colore del tema, lato alto quanto la lista) con, accanto, numero di maglia nel suo riquadro
   e nome e cognome di ogni giocatore che entra; in basso lo stesso con OUT (grigio chiaro, con le stesse linee).
-- In mezzo SUB (un cambio) o SUBS (più cambi), alto e stretto, nel colore del tema; ai lati un
-  triangolo che sale (entra) e uno che scende (esce).
+- In mezzo SUB (un cambio) o SUBS (più cambi) con il font delle fasi (JR Fasi, come HALF TIME e
+  FULL TIME), nel colore del tema; ai lati un triangolo che sale (entra) e uno che scende (esce).
 - 1-5 cambi (fino a 11 nelle amichevoli di ImageGen): con più giocatori righe, scritta e riquadri
   si rimpiccioliscono, il quadrato IN / OUT (lettere comprese) segue la lista; tutto resta centrato.
 - Stemmi in fondo. Niente minuto o risultato: il minuto resta nel testo del messaggio.
@@ -29,12 +29,12 @@ X0, Y0, X1, Y1 = P.M, P.M, P.W - P.M, P.H - P.M
 NAME_FONT = 'fonts/DharmaGothicEBold.otf'
 CREST_HEIGHT = 52
 LINE = {1: 70, 2: 70, 3: 58, 4: 50, 5: 44, 6: 42, 7: 40, 8: 38, 9: 36, 10: 35, 11: 34}   # altezza di una riga
-WORD_H = {1: 520, 2: 520, 3: 470, 4: 400, 5: 350,                                     # altezza di SUB / SUBS
+WORD_H = {1: 520, 2: 520, 3: 470, 4: 400, 5: 350,                                     # altezza massima di SUB / SUBS
           6: 300, 7: 260, 8: 230, 9: 205, 10: 180, 11: 160}
 TAG_FILL = .8                                         # OUT occupa al massimo questa parte del lato del quadrato
 TAG_SCALE = .64                                       # trama di IN / OUT sempre a questa scala: linee uguali ovunque
 TAG_LINE = 52                                         # le linee staccano dal fondo di tanto (0-255), in ogni colore
-WORD_SRC = 560                                        # SUB / SUBS disegnato a questa altezza e poi stretto
+WORD_SRC = 560                                        # senza JR Fasi: SUB / SUBS in Dharma a questa altezza, poi stretto
 TEXT = '#EDEDED'
 INK = '#151515'
 OUT_TAG = '#CFCFCF'
@@ -270,6 +270,20 @@ def _crests(card, key, assets, home, away, ink=None):
         x += m.width + gap
 
 
+def _word(n, assets, font):
+    """SUB (un cambio) / SUBS bianco: font delle fasi (JR Fasi) con le sue proporzioni, dentro il
+    riquadro di sempre (oltre 5 cambi non si allarga). Senza JR Fasi: Dharma stretto come prima."""
+    text = 'SUB' if n == 1 else 'SUBS'
+    h = WORD_H.get(n, 160)
+    w = 640 if n == 1 else 720 if n <= 5 else min(720, round(h * 2.2))
+    path = Path(assets) / 'fonts' / P.PHASE_FONT
+    if path.is_file():
+        line = P._font_line(text, ImageFont.truetype(str(path), P.PHASE_FONT_SIZE))
+        return ImageOps.contain(line, (w, h), Image.Resampling.LANCZOS)
+    word = _tight_text(text, WORD_SRC, font)
+    return word.resize((min(word.width, w), h), Image.Resampling.LANCZOS)
+
+
 def render(pairs, *, home_name, away_name, home_id, away_id, kit='home', competition='',
            assets=g.DEFAULT_ASSET_DIR) -> Image.Image:
     """pairs: [(esce, entra)], ogni giocatore (numero di maglia, cognome[, nome e cognome])."""
@@ -295,10 +309,7 @@ def render(pairs, *, home_name, away_name, home_id, away_id, kit='home', competi
     card = Image.open(assets / 'portrait' / f'{key}_clean_1086x1448.png').convert('RGBA')
     n = len(clean)
     line_h = LINE.get(n, 34)
-    word = _tight_text('SUB' if n == 1 else 'SUBS', WORD_SRC, font)
-    word_h = WORD_H.get(n, 160)
-    word_w = min(word.width, 640 if n == 1 else 720, 720 if n <= 5 else round(word_h * 2.2))   # oltre 5 non si allarga
-    word = st.word(word.resize((word_w, word_h), Image.Resampling.LANCZOS))
+    word = st.word(_word(n, assets, font))
     top = _fit(_block([i for _, i in clean], True, line_h, st, font), X1 - X0 - 100)
     bot = _fit(_block([o for o, _ in clean], False, line_h, st, font), X1 - X0 - 100)
     gap = 50 if n < 4 else 38 if n <= 5 else 30 if n <= 8 else 26

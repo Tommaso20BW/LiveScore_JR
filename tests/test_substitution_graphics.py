@@ -1,12 +1,14 @@
 """Grafica CAMBIO (SUB / SUBS) solo per i cambi Juventus (mai amichevoli), foto rifatta a ogni correzione."""
 
 import io
+import tempfile
 import unittest
 from unittest.mock import patch
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageFont
 
 from livescore.graphics import goal as g
+from livescore.graphics import portrait
 from livescore.graphics import substitution as sub_graphics
 from livescore.hooks import bot
 from livescore.match import substitutions as subs
@@ -126,6 +128,24 @@ class RenderTests(unittest.TestCase):
                                           competition="club.friendly").convert("RGB")
                 self.assertEqual(img.size, (1086, 1448))
                 self.assertIsNone(ImageChops.difference(img.crop(top), clean.crop(top)).getbbox(), n)
+
+    def test_word_in_phase_font_with_its_proportions(self):
+        """SUB / SUBS con il font delle fasi (JR Fasi), proporzioni vere, dentro il riquadro; senza resta Dharma."""
+        dharma = str(g.DEFAULT_ASSET_DIR / sub_graphics.NAME_FONT)
+        fasi = ImageFont.truetype(str(g.DEFAULT_ASSET_DIR / "fonts" / portrait.PHASE_FONT), portrait.PHASE_FONT_SIZE)
+        for n in (1, 2, 5, 6, 11):
+            word = sub_graphics._word(n, g.DEFAULT_ASSET_DIR, dharma)
+            line = portrait._font_line("SUB" if n == 1 else "SUBS", fasi)
+            h = sub_graphics.WORD_H[n]
+            w = 640 if n == 1 else 720 if n <= 5 else min(720, round(h * 2.2))
+            self.assertLessEqual(word.height, h, n)
+            self.assertLessEqual(word.width, w, n)
+            self.assertTrue(word.width == w or word.height == h, n)                  # riempie il riquadro
+            self.assertAlmostEqual(word.width / word.height, line.width / line.height, delta=.02)
+        with tempfile.TemporaryDirectory() as empty:                                # niente JR Fasi
+            word = sub_graphics._word(1, empty, dharma)
+            self.assertEqual(word.height, sub_graphics.WORD_H[1])
+            self.assertLessEqual(word.width, 640)
 
     def test_missing_number_raises(self):
         with self.assertRaises(sub_graphics.SubstitutionGraphicUnavailable):
