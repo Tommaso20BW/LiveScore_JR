@@ -144,6 +144,12 @@ jobs:
         run: |
           ARGS=("$(echo "$EVENT_ID" | tr -d '[:space:]')" --mode "$SIM_MODE")
           [ "$SIM_DRY_RUN" = "true" ] && ARGS+=(--dry-run)
+          # Memoria della macchina nel log: se GitHub la spegne a meta' (shutdown signal) si vede se era piena.
+          ( while sleep 5; do
+              FREE=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
+              [ "$FREE" -lt 4000 ] && echo "[MEM] memoria libera: ${FREE} MB"
+            done ) &
+          echo "[MEM] memoria all'avvio: $(awk '/MemTotal/ {t=int($2/1024)} /MemAvailable/ {a=int($2/1024)} END {print a" MB liberi su "t}' /proc/meminfo)"
           python -u -m livescore simulate "${ARGS[@]}" --output sim_output
 
       - name: Cancella i messaggi rimasti
