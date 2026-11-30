@@ -100,6 +100,38 @@ class WaitTests(unittest.TestCase):
         self.assertFalse(desk.holding())
         self.assertIsNone(desk.layers_for('half'))
 
+    def test_keeps_waiting_while_editor_is_in_use(self):
+        desk = make_desk()
+        desk.slots['half']['prompt_id'] = 7
+        with patch.object(pp, 'WAIT_SECONDS', 120):
+            self.assertFalse(desk.ready('half'))
+            self.now[0] += 115
+            desk.last_activity = self.now[0]              # stai sistemando la foto
+            self.now[0] += 10
+            self.assertFalse(desk.ready('half'))          # scaduti i 2 minuti, ma aspetta
+            desk.stage = 'compose'                        # conferma in preparazione
+            self.now[0] += 100
+            self.assertFalse(desk.ready('half'))
+            desk.stage = 'idle'
+            desk.slots['half']['confirmed'] = {'layers': 'x', 'request': {}, 'ids': []}
+            self.assertTrue(desk.ready('half'))
+
+    def test_extra_wait_has_a_limit(self):
+        desk = make_desk()
+        desk.slots['half']['prompt_id'] = 7
+        with patch.object(pp, 'WAIT_SECONDS', 120):
+            self.assertFalse(desk.ready('half'))
+            self.now[0] += 121
+            desk.last_activity = self.now[0] - 60         # niente da un minuto: si chiude
+            self.assertTrue(desk.ready('half'))
+        desk = make_desk()
+        desk.slots['half']['prompt_id'] = 7
+        with patch.object(pp, 'WAIT_SECONDS', 120):
+            self.assertFalse(desk.ready('half'))
+            self.now[0] += 120 + pp.EXTRA_WAIT_SECONDS
+            desk.last_activity = self.now[0]
+            self.assertTrue(desk.ready('half'))           # oltre il tempo extra: solo testo
+
     def test_wait_limit_is_two_minutes_also_in_simulation(self):
         self.assertEqual(pp.WAIT_SECONDS, 120)
 

@@ -52,6 +52,10 @@ from livescore.core.log import log_line
 CACHE_DIR = Path("phase_layers_cache")
 # Attesa massima della foto quando arriva la fase, anche in simulazione (None = senza limite).
 WAIT_SECONDS: float | None = 120
+# Se allo scadere stai ancora lavorando nell'editor (richiesta negli ultimi ACTIVE_GRACE secondi o
+# foto in preparazione) il bot aspetta ancora, al massimo EXTRA_WAIT_SECONDS in piu'.
+ACTIVE_GRACE = 45
+EXTRA_WAIT_SECONDS = 180
 # Minuto dell'avviso per ogni slot: (stato ESPN, minuto).
 PROMPT_AT = {"half": ("1H", 35), "end": ("2H", 80), "extra": ("ET", 110)}
 SLOT_KIND = {"half": "half", "end": "full", "extra": "full"}
@@ -167,6 +171,7 @@ class Desk:
         self.cutout_jobs: dict[str, dict] = {}
         self.stage = "idle"
         self.server = None
+        self.last_activity: float | None = None   # ultima richiesta dall'editor (_clock)
         self.tunnel = None
         self.tunnel_url = ""
         self.start_lock = threading.Lock()
@@ -301,11 +306,26 @@ class Desk:
             else:
                 self.prompt_async(slot)
         if WAIT_SECONDS is not None and _clock() - started >= WAIT_SECONDS:
+            if self._working(started):
+                with self.lock:
+                    note = not state.get("extended")
+                    state["extended"] = True
+                if note:
+                    log_line("WAIT", "PHOTO", f"{kind.upper()}: stai ancora lavorando alla foto, aspetto ancora")
+                return False
             with self.lock:
                 state["expired"] = True
             log_line("WARN", "PHOTO", f"{kind.upper()}: nessuna foto confermata in tempo")
             return True
         return False
+
+    def _working(self, started: float) -> bool:
+        """Allo scadere dell'attesa: l'editor e' ancora in uso (entro il tempo extra)?"""
+        now = _clock()
+        if now - started >= WAIT_SECONDS + EXTRA_WAIT_SECONDS:
+            return False
+        last = self.last_activity
+        return self.stage != "idle" or (last is not None and now - last < ACTIVE_GRACE)
 
     def holding(self) -> bool:
         """True mentre una fase aspetta la foto (la simulazione ferma l'orologio)."""
@@ -1033,6 +1053,7 @@ class _Handler(BaseHTTPRequestHandler):
         if query.get("session", "") != self.desk.session:
             self._json(403, {"ok": False, "error": "Sessione non valida."})
             return
+        self.desk.last_activity = _clock()
         try:
             if path == "/phase":
                 slot = self._slot(query)
@@ -1068,6 +1089,7 @@ class _Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-ImageGEN-Session", "") != self.desk.session:
             self._json(403, {"ok": False, "error": "Sessione non valida."})
             return
+        self.desk.last_activity = _clock()
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
