@@ -731,6 +731,7 @@ def run(event_id: str, *, team_id: str = "", league: str = "eng.1", dry_run: boo
     settings.GH_PAT = None
     settings.GIST_ID = None
     net.SESSION = SimSession(sim)
+    net.LIVE_SESSION = net.SESSION      # il summary del live passa da qui: anche lui simulato
 
     from livescore.state import gist
     gist.leggi_stato_da_gist = lambda: (True, None)
