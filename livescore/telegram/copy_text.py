@@ -59,6 +59,38 @@ def messages(text: str, home: str, away: str) -> tuple[str, str]:
     return text.strip(), html.escape(x_text(text, home, away), quote=False)
 
 
+# Post Instagram del FULL TIME (pagina Condividi): come i post di @juventus_reborn. Il riassunto lo scrivi tu.
+#   🚨 Full Time | Como–Juventus 3-0
+#   <riassunto>
+#   👉 @juventus_reborn | Tutto sulla Juventus: ...
+#   #juve #juventus #seriea #comojuve
+IG_SIGN = ('👉 @juventus_reborn | Tutto sulla Juventus: news, calciomercato, formazioni '
+           'e passione bianconera 🤍🖤')
+IG_COMPETITION = {'ita.1': '#seriea', 'ita.coppa_italia': '#coppaitalia', 'ita.super_cup': '#supercoppa',
+                  'uefa.champions': '#championsleague', 'uefa.europa': '#europaleague',
+                  'uefa.europa.conf': '#conferenceleague', 'uefa.super_cup': '#supercoppaeuropea',
+                  'fifa.cwc': '#clubworldcup'}
+
+
+def ig_full_time(home: str, away: str, home_goals: int, away_goals: int, league_slug: str = '',
+                 hashtag: str = '') -> dict:
+    """Pezzi fissi del post IG del FULL TIME: titolo, firma e hashtag (in mezzo va il riassunto)."""
+    tags = ['#juve', '#juventus', IG_COMPETITION.get(str(league_slug or ''), ''),
+            re.sub(r'[^#\w]', '', str(hashtag or '')).lower()]
+    seen = []
+    for t in tags:
+        if t and len(t) > 1 and t not in seen:
+            seen.append(t)
+    return {'head': f'🚨 Full Time | {home}–{away} {int(home_goals)}-{int(away_goals)}',
+            'sign': IG_SIGN, 'tags': ' '.join(seen)}
+
+
+def ig_caption(parts: dict, summary: str) -> str:
+    """Descrizione completa del post IG (la stessa che compone la pagina Condividi)."""
+    body = [parts['head'], str(summary or '').strip(), parts['sign'], parts['tags']]
+    return '\n\n'.join(b for b in body if b)
+
+
 def reply_to(message_id) -> dict:
     """Campi per mandare un messaggio in risposta (se quello e' sparito, parte lo stesso)."""
     return {'reply_parameters': {'message_id': int(message_id), 'allow_sending_without_reply': True}}

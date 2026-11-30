@@ -337,6 +337,33 @@ class BotJrCopyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             desk.share_info('half')
 
+    def test_instagram_post_only_for_full_time(self):
+        desk = self.make()
+        desk.match.update(home_name='Como', away_name='Juventus', home_goals=3, away_goals=0,
+                          league_slug='ita.1', hashtag='#ComoJuve')
+        for slot in ('end', 'extra'):
+            desk.slots[slot]['confirmed'] = desk.slots['half']['confirmed']
+        with patch.object(desk, '_draw', return_value=b'png'):
+            for slot in ('half', 'end'):
+                desk._sync_copy(slot, True)
+        self.assertNotIn('ig', desk.share_info('half'))             # HALF TIME: niente post IG
+        ig = desk.share_info('end')['ig']                           # FULL TIME: il riassunto lo scrivi tu
+        self.assertEqual(ig['head'], '🚨 Full Time | Como–Juventus 3-0')
+        self.assertEqual(ig['tags'], '#juve #juventus #seriea #comojuve')
+        half_kb, end_kb = (json.loads(b['reply_markup']) for b in self.calls(desk, 'sendPhoto'))
+        self.assertEqual(len(half_kb['inline_keyboard']), 1)       # HALF TIME: solo Condividi
+        [[share], [post]] = end_kb['inline_keyboard']               # FULL TIME: anche "Post IG", a parte
+        self.assertEqual(post['text'], pp.IG_LABEL)
+        self.assertEqual(post['web_app']['url'], share['web_app']['url'] + '&ig=1')
+        desk.final_text('end_of_90', "<b>FINE DEI 90'</b>")         # si va ai supplementari: era END OF 90'
+        self.assertNotIn('ig', desk.share_info('end'))
+        cap = self.calls(desk, 'editMessageCaption')[-1]
+        self.assertEqual(len(cap['reply_markup']['inline_keyboard']), 1)   # il tasto IG sparisce
+        desk.final_text('full', '<b>FINE PARTITA 🏁</b>', extra_time=True)
+        with patch.object(desk, '_draw', return_value=b'png'):
+            desk._sync_copy('extra', True)
+        self.assertIn('ig', desk.share_info('extra'))
+
     def test_share_link_in_groups_and_none_without_server(self):
         desk = make_desk(bot_chat_id='-100123')
         desk.slots['half']['confirmed'] = {'layers': 'L', 'request': {}, 'ids': []}

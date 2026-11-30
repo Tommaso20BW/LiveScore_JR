@@ -73,6 +73,7 @@ BOT_COPY = True
 # Pagina del tasto Condividi, accanto alla Mini App (stesso sito).
 SHARE_PAGE = "condividi.html"
 SHARE_LABEL = "📤 Condividi"
+IG_LABEL = "📸 Post IG"           # solo FULL TIME: pagina a parte (condividi.html?ig=1) per il riassunto
 MAX_PHOTOS = 10
 MAX_PHOTO_BYTES = 12 * 1024 * 1024
 PHOTO_ID = re.compile(r"[0-9a-f]{16}")
@@ -153,7 +154,7 @@ class Desk:
                              "copy_id": None, "copy_score": None,
                              "text_id": None, "x_id": None, "x_anchor": None,
                              "text_final": False, "final_text": None,
-                             "copy_png": None, "share_text": ""}
+                             "copy_png": None, "share_text": "", "kind": None}
                       for slot in PROMPT_AT}
         self.match: dict = {}
         self.texts: dict[str, str] = {}      # slot -> testo della fase come uscirebbe ora sul canale
@@ -204,6 +205,7 @@ class Desk:
                 "home_id": ctx.home_id, "away_id": ctx.away_id,
                 "home_goals": int(ctx.g_home or 0), "away_goals": int(ctx.g_away or 0),
                 "league_slug": ctx.league_slug, "league_name": ctx.league_name,
+                "hashtag": getattr(ctx, "hashtag", "") or "",
             }
             self.texts = _phase_texts(ctx)
 
@@ -390,20 +392,43 @@ class Desk:
         return f"{urljoin(self.webapp_url, SHARE_PAGE)}?{query}"
 
     def _share_keyboard(self, chat: str, slot: str) -> dict | None:
-        """Tasto Condividi: Mini App in chat privata, link nei gruppi (li' le Mini App non vanno)."""
+        """Tasto Condividi (e "Post IG" sotto il FULL TIME): Mini App in chat privata, link nei gruppi
+        (li' le Mini App non vanno)."""
         url = self.share_url(slot)
         if not url:
             return None
-        button = {"text": SHARE_LABEL, "url": url} if str(chat).startswith("-") \
-            else {"text": SHARE_LABEL, "web_app": {"url": url}}
-        return {"inline_keyboard": [[button]]}
+
+        def button(text, link):
+            return {"text": text, "url": link} if str(chat).startswith("-") \
+                else {"text": text, "web_app": {"url": link}}
+        rows = [[button(SHARE_LABEL, url)]]
+        if self._ig_full_time(slot):
+            rows.append([button(IG_LABEL, f"{url}&ig=1")])
+        return {"inline_keyboard": rows}
 
     def share_info(self, slot: str) -> dict:
         with self.lock:
             state = self.slots[slot]
             if not state["copy_png"]:
                 raise ValueError("Grafica non piu' disponibile.")
-            return {"title": SLOT_TITLE[slot], "text": state["share_text"]}
+            info = {"title": SLOT_TITLE[slot], "text": state["share_text"]}
+            ig = self._ig_full_time(slot)
+            if ig:
+                info["ig"] = ig
+            return info
+
+    def _ig_full_time(self, slot: str) -> dict | None:
+        """Post IG solo per il FULL TIME (non HALF TIME ne' END OF 90' prima dei supplementari)."""
+        from livescore.core import team_names
+        from livescore.telegram import copy_text
+        with self.lock:
+            state, match = self.slots[slot], dict(self.match)
+        if slot not in ("end", "extra") or state["kind"] == "end_of_90":
+            return None
+        goals = state["copy_score"] or (match.get("home_goals", 0), match.get("away_goals", 0))
+        return copy_text.ig_full_time(team_names.translate_team(match.get("home_name", "")),
+                                      team_names.translate_team(match.get("away_name", "")),
+                                      goals[0], goals[1], match.get("league_slug", ""), match.get("hashtag", ""))
 
     def share_image(self, slot: str) -> bytes:
         with self.lock:
@@ -424,7 +449,7 @@ class Desk:
                 state["copy_score"] = None
                 state["text_id"], state["x_id"], state["x_anchor"] = None, None, None
                 state["text_final"], state["final_text"] = False, None
-                state["copy_png"], state["share_text"] = None, ""
+                state["copy_png"], state["share_text"], state["kind"] = None, "", None
         for message_id in messages:
             try:
                 self._call("deleteMessage", {"chat_id": self.chat_id, "message_id": message_id})
@@ -884,6 +909,8 @@ class Desk:
         chat = self.bot_chat_id
         if slot is None or not chat:
             return False
+        with self.lock:
+            self.slots[slot]["kind"] = kind            # END OF 90' o FULL TIME: il post IG solo per il secondo
         with self.sync_lock:
             return self._publish_text(chat, slot, text, final=True)
 

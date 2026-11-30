@@ -37,6 +37,16 @@ class CopyTextTest(unittest.TestCase):
         self.assertTrue(xb['text'].startswith('FINE PARTITA 🏁\n\n#Juventus 4-1 #Omonia'))
         self.assertNotIn('reply_parameters', xb)
 
+    def test_instagram_full_time(self):
+        parts = copy_text.ig_full_time('Como', 'Juventus', 3, 0, 'ita.1', '#ComoJuve')
+        self.assertEqual(copy_text.ig_caption(parts, ' Serata da dimenticare. '),
+                         '🚨 Full Time | Como–Juventus 3-0\n\nSerata da dimenticare.\n\n' + copy_text.IG_SIGN
+                         + '\n\n#juve #juventus #seriea #comojuve')
+        self.assertTrue(copy_text.IG_SIGN.startswith('👉 @juventus_reborn | Tutto sulla Juventus'))
+        tags = copy_text.ig_full_time('Juventus', 'Omonia', 4, 1, 'uefa.europa', '#JuveOmonia')['tags']
+        self.assertEqual(tags, '#juve #juventus #europaleague #juveomonia')
+        self.assertEqual(copy_text.ig_full_time('Juventus', 'X', 1, 0, 'club.friendly', '')['tags'], '#juve #juventus')
+
     def test_no_chat_no_messages_and_errors_never_raise(self):
         post = mock.Mock(side_effect=RuntimeError('rete giù'))
         copy_text.send(post, '', FT, 'Juventus', 'Omonia')
