@@ -1,6 +1,8 @@
 """Approved 3:4 compositor. No generation, photo edits, or Telegram side effects."""
 import io
+import json
 import math
+import numpy as np
 import random
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageOps, ImageFont, ImageColor, ImageStat, ImageFilter, ImageEnhance
@@ -811,7 +813,6 @@ def phase(
         if text_shadow is None:
             # Ombra decisa da build_layers() in base allo sfondo (manifest dei livelli).
             try:
-                import json
                 text_shadow = json.loads((Path(layers) / 'manifest.json').read_text(encoding='utf-8')).get('text_shadow')
             except (OSError, ValueError):
                 text_shadow = None
@@ -863,9 +864,36 @@ def phase(
             draw.line((0, y, iw, y), fill=(0, 0, 0, round(240 * max(0, (y - ih * .48) / (ih * .52)) ** 1.1)))
         bg.alpha_composite(fade)
         card.alpha_composite(bg, (sm, sm))
-        # La persona alzata esce dal riquadro in alto, sopra la cornice (solo in altezza).
+        # La persona esce dal riquadro in alto, a destra e a sinistra, sopra la cornice (mai sotto).
+        out_file = Path(layers) / 'player_out.png'
         top_file = Path(layers) / 'player_top.png'
-        if top_file.is_file():
+        if out_file.is_file():
+            scale = max(iw / page_size[0], ih / page_size[1])
+            try:
+                bleed = json.loads((Path(layers) / 'manifest.json').read_text(encoding='utf-8')).get('out_bleed') or {}
+            except (OSError, ValueError):
+                bleed = {}
+            wide = Image.open(out_file).convert('RGBA')
+            side, over = int(bleed.get('side', 0)), int(bleed.get('top', 0))
+            if not bleed:                       # senza manifest: tela centrata, alta come la pagina + sopra
+                side = (wide.width - page_size[0]) // 2
+                over = wide.height - page_size[1]
+            wide = wide.resize((round(wide.width * scale), round(wide.height * scale)), Image.Resampling.LANCZOS)
+            # Pagina scalata e centrata nel riquadro (ImageOps.fit taglia i lati): stessa posizione qui.
+            x = sm - round((page_size[0] * scale - iw) / 2) - round(side * scale)
+            y = sm - round(over * scale)
+            layer = Image.new('RGBA', card.size)
+            layer.alpha_composite(wide, (max(0, x), max(0, y)), (max(0, -x), max(0, -y)))
+            hole = Image.new('L', card.size, 255)
+            hole.paste(0, (sm, sm, sm + iw, card.height))     # dentro il riquadro e sotto: niente
+            layer.putalpha(ImageChops.multiply(layer.getchannel('A'), hole))
+            # Stessa sfumatura scura del riquadro verso il basso, cosi' ai lati non c'e' stacco.
+            rows = np.arange(card.height, dtype=np.float32) - sm
+            shade = 1 - (240 / 255) * np.clip((rows - ih * .48) / (ih * .52), 0, None) ** 1.1
+            px = np.asarray(layer, dtype=np.float32)
+            px[..., :3] *= np.clip(shade, 0, 1)[:, None, None]
+            card.alpha_composite(Image.fromarray(px.round().astype(np.uint8), 'RGBA'))
+        elif top_file.is_file():                 # vecchio formato: solo sopra
             scale = max(iw / page_size[0], ih / page_size[1])
             strip = Image.open(top_file).convert('RGBA')
             strip = strip.resize((round(strip.width * scale), round(strip.height * scale)), Image.Resampling.LANCZOS)

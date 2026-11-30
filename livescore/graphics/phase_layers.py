@@ -31,8 +31,11 @@ MOVED_EPS = 0.0005
 _clean_cache = {}
 # La grafica e' 1086x1448 con 76 px di cornice: la pagina dei livelli (1086x1448) e' ridotta
 # a 0,895 dentro il riquadro, quindi la cornice in alto vale 85 px di pagina. La persona
-# puo' uscire dal riquadro solo verso l'alto, dentro quella cornice (player_top.png).
+# puo' uscire dal riquadro in alto, a destra e a sinistra, mai sotto (player_out.png).
 TOP_BLEED = 85
+# Ai lati il riquadro e' piu' stretto della pagina (21 px tagliati per lato) e la cornice
+# vale 85 px: 110 basta per arrivare al bordo della grafica.
+SIDE_BLEED = 110
 # Provato sulla pagina 1 Canva: 99,3% uguale alla sagoma Canva, ~1,5 s a foto.
 CUTOUT_MODEL = os.getenv('PHASE_CUTOUT_MODEL', 'isnet-general-use')
 
@@ -71,18 +74,19 @@ def box(size, frame, *, cover=True, page=SIZE):
     return left, top, width, height
 
 
-def place(image, frame, *, cover=True, bleed=0, page=SIZE):
-    """Immagine sulla pagina. bleed > 0: restituisce anche la striscia sopra la pagina
-    (altezza `bleed`), cioe' (pagina, striscia): la parte che esce dal bordo in alto."""
+def place(image, frame, *, cover=True, bleed=0, side=0, page=SIZE):
+    """Immagine sulla pagina. bleed > 0: restituisce anche la tela allargata di `side` px
+    a destra e a sinistra e di `bleed` in alto (sotto no), cioe' (pagina, tela): la tela
+    serve per la parte che esce dal riquadro."""
     left, top, width, height = box(image.size, frame, cover=cover, page=page)
-    canvas = Image.new('RGBA', (page[0], page[1] + bleed))
+    canvas = Image.new('RGBA', (page[0] + 2 * side, page[1] + bleed))
     layer = image.resize((max(1, round(width)), max(1, round(height))), Image.Resampling.LANCZOS)
     # Tela vuota: copia diretta (le parti fuori pagina vengono tagliate).
-    canvas.paste(layer, (round(left), round(top) + bleed))
-    out = canvas.crop((0, bleed, page[0], page[1] + bleed))
+    canvas.paste(layer, (round(left) + side, round(top) + bleed))
+    out = canvas.crop((side, bleed, side + page[0], page[1] + bleed))
     if not bleed:
         return out
-    return out, canvas.crop((0, 0, page[0], bleed))
+    return out, canvas
 
 
 def _quiet_onnxruntime():
@@ -403,15 +407,15 @@ def look_like(target, original, enhanced):
     return out
 
 
-def vignette(layer, page, top=0):
-    """Bordi più scuri della pagina (`page`). `top`: righe sopra la pagina (striscia della
-    persona alzata), così la vignettatura continua senza stacchi."""
+def vignette(layer, page, top=0, side=0):
+    """Bordi più scuri della pagina (`page`). `top` / `side`: righe sopra e colonne ai lati
+    della pagina (tela della persona che esce), così la vignettatura continua senza stacchi."""
     strength = LOOK['vignette'] / 100
     if not strength:
         return layer
     w, h = page
     ys = (np.arange(layer.height, dtype=np.float32) - top + .5) / h * 2 - 1
-    xs = (np.arange(layer.width, dtype=np.float32) + .5) / w * 2 - 1
+    xs = (np.arange(layer.width, dtype=np.float32) - side + .5) / w * 2 - 1
     r = np.sqrt(xs[None, :] ** 2 + ys[:, None] ** 2) / np.sqrt(2)      # 0 centro, 1 angoli
     t = np.clip((r - .45) / .55, 0, None)
     factor = 1 - strength * 1.6 * t * t * (3 - 2 * np.minimum(t, 1))
@@ -463,17 +467,24 @@ def build_layers(destination, *, background, person=None, background_frame=None,
     else:
         background_layer = place(bg_look, FIXED_FRAME, cover=True, page=page)
     bleed = round(TOP_BLEED * page[0] / SIZE[0])
-    player, strip = place(person_look, FIXED_FRAME if follow else person_frame, cover=follow,
-                          bleed=bleed, page=page)
+    side = round(SIDE_BLEED * page[0] / SIZE[0])
+    player, wide = place(person_look, FIXED_FRAME if follow else person_frame, cover=follow,
+                         bleed=bleed, side=side, page=page)
     background_layer = vignette(background_layer, page)
     player = vignette(player, page)
-    strip = vignette(strip, page, top=bleed)
+    wide = vignette(wide, page, top=bleed, side=side)
+    # Tela intera (anche dentro la pagina: il riquadro taglia ~21 px per lato, che vanno
+    # ripresi da qui); la grafica ne usa solo la parte fuori dal riquadro. Serve solo se
+    # la persona esce dalla pagina.
+    inside = wide.copy()
+    inside.paste(Image.new('RGBA', page), (side, bleed))
     layers = {'background': background_layer, 'player': player}
-    top_file = destination / 'player_top.png'
-    if strip.getchannel('A').getextrema()[1] > 0:
-        layers['player_top'] = strip
+    (destination / 'player_top.png').unlink(missing_ok=True)       # vecchio formato: solo sopra
+    out_file = destination / 'player_out.png'
+    if inside.getchannel('A').getextrema()[1] > 0:
+        layers['player_out'] = wide
     else:
-        top_file.unlink(missing_ok=True)
+        out_file.unlink(missing_ok=True)
     for role, image in layers.items():
         temp = destination / f'{role}.tmp.png'
         image.save(temp)
@@ -497,5 +508,6 @@ def build_layers(destination, *, background, person=None, background_frame=None,
         'person_follows_background': follow,
         'person_uploaded': person is not None,
         'person_removed_from_background': erase,
+        'out_bleed': {'top': bleed, 'side': side},
     }))
     return destination

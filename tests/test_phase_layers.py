@@ -98,8 +98,9 @@ class PhaseLayersTest(unittest.TestCase):
                                   person_frame={'x': 0, 'y': -0.3, 'zoom': 1})
             with Image.open(out / 'player.png') as im:
                 self.assertEqual(im.size, pl.PAGE)
-            with Image.open(out / 'player_top.png') as im:
-                self.assertEqual(im.size, (pl.PAGE[0], round(pl.TOP_BLEED * pl.PAGE[0] / pl.SIZE[0])))
+            side = round(pl.SIDE_BLEED * pl.PAGE[0] / pl.SIZE[0])
+            with Image.open(out / 'player_out.png') as im:
+                self.assertEqual(im.size, (pl.PAGE[0] + 2 * side, pl.PAGE[1] + round(pl.TOP_BLEED * pl.PAGE[0] / pl.SIZE[0])))
 
     def test_single_photo_is_cut_out_and_stays_on_fixed_background(self):
         bg = Image.new('RGB', (900, 1200), (0, 0, 255))
@@ -183,22 +184,34 @@ class PhaseLayersTest(unittest.TestCase):
             self.assertEqual(player.getpixel((543, 724))[3], 0)
             self.assertFalse(json.loads((out / 'manifest.json').read_text())['person_follows_background'])
 
-    def test_person_raised_above_page_bleeds_into_top_frame_only(self):
+    def test_person_bleeds_above_and_sideways_but_not_below(self):
         bg = Image.new('RGB', (600, 800), (0, 128, 0))
         person = Image.new('RGBA', (600, 800))
         person.paste((255, 0, 0, 255), (200, 0, 400, 300))
+        T, S = pl.TOP_BLEED, pl.SIDE_BLEED
         with tempfile.TemporaryDirectory() as tmp:
             out = pl.build_layers(Path(tmp), page=pl.SIZE, background=png(bg), person=png(person),
                                   person_frame={'x': 0, 'y': -0.03, 'zoom': 1})
-            with Image.open(out / 'player_top.png') as im:
-                strip = im.copy()
-            self.assertEqual(strip.size, (pl.SIZE[0], pl.TOP_BLEED))
-            self.assertEqual(strip.getpixel((543, pl.TOP_BLEED - 2))[:3], (255, 0, 0))
-            self.assertEqual(strip.getpixel((20, pl.TOP_BLEED - 2))[3], 0)      # solo in altezza
-            # Persona che resta dentro la pagina: nessuna striscia.
+            with Image.open(out / 'player_out.png') as im:
+                wide = im.copy()
+            self.assertEqual(wide.size, (pl.SIZE[0] + 2 * S, pl.SIZE[1] + T))
+            self.assertEqual(wide.getpixel((543 + S, T - 2))[:3], (255, 0, 0))
+            self.assertEqual(wide.getpixel((543 + S, T + 100))[:3], (255, 0, 0))   # tela intera
+            # Persona spostata a destra oltre il bordo: esce di lato.
+            person = Image.new('RGBA', (600, 800))
+            person.paste((255, 0, 0, 255), (450, 300, 600, 800))
             out = pl.build_layers(Path(tmp), page=pl.SIZE, background=png(bg), person=png(person),
-                                  person_frame={'x': 0, 'y': 0.2, 'zoom': 1})
-            self.assertFalse((out / 'player_top.png').exists())
+                                  person_frame={'x': 0.1, 'y': 0, 'zoom': 1})
+            with Image.open(out / 'player_out.png') as im:
+                wide = im.copy()
+            self.assertEqual(wide.getpixel((S + pl.SIZE[0] + 20, T + 700))[:3], (255, 0, 0))
+            self.assertEqual(wide.size[1], pl.SIZE[1] + T)                       # sotto la pagina niente
+            # Persona che resta dentro la pagina: nessuna tela.
+            person = Image.new('RGBA', (600, 800))
+            person.paste((255, 0, 0, 255), (200, 200, 400, 400))
+            out = pl.build_layers(Path(tmp), page=pl.SIZE, background=png(bg), person=png(person),
+                                  person_frame={'x': 0, 'y': 0.1, 'zoom': 1})
+            self.assertFalse((out / 'player_out.png').exists())
 
     def test_invalid_photo(self):
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):

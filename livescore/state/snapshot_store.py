@@ -31,8 +31,8 @@ REQUIRED_FILES = (
     "player.png",
     "manifest.json",
 )
-# Parte della persona che esce dal bordo in alto: c'e' solo se la persona e' stata alzata.
-OPTIONAL_FILES = ("player_top.png",)
+# Parte della persona che esce dal riquadro (sopra e ai lati; player_top.png: vecchio formato, solo sopra).
+OPTIONAL_FILES = ("player_out.png", "player_top.png")
 DEFAULT_BRANCH_NAME = "runtime-snapshots"
 REMOTE_ROOT = "runtime_snapshots"
 
