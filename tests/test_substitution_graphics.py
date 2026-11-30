@@ -137,7 +137,7 @@ class RenderTests(unittest.TestCase):
             word = sub_graphics._word(n, g.DEFAULT_ASSET_DIR, dharma)
             line = portrait._font_line("SUB" if n == 1 else "SUBS", fasi)
             h = sub_graphics.WORD_H[n]
-            w = 640 if n == 1 else 720 if n <= 5 else min(720, round(h * 2.2))
+            w = sub_graphics.WORD_W if n <= 5 else min(720, round(h * 2.2))
             self.assertLessEqual(word.height, h, n)
             self.assertLessEqual(word.width, w, n)
             self.assertTrue(word.width == w or word.height == h, n)                  # riempie il riquadro
@@ -146,6 +146,21 @@ class RenderTests(unittest.TestCase):
             word = sub_graphics._word(1, empty, dharma)
             self.assertEqual(word.height, sub_graphics.WORD_H[1])
             self.assertLessEqual(word.width, 640)
+
+    def test_short_word_leaves_no_empty_space(self):
+        """SUB / SUBS più basso del Dharma di prima: righe e spazi crescono, il blocco occupa lo stesso spazio."""
+        dharma = str(g.DEFAULT_ASSET_DIR / sub_graphics.NAME_FONT)
+        st = sub_graphics.Style("away", g.DEFAULT_ASSET_DIR)
+        clean = [(("15", "Kalulu", "Pierre Kalulu"), ("32", "Cabal", "Juan Cabal"))]
+        full = sub_graphics.WORD_H[1]
+        top0, bot0, gap0 = sub_graphics._layout(clean, full, st, dharma)          # alto come prima: niente cambia
+        self.assertEqual((top0.height, gap0), (bot0.height, 50))
+        top, bot, gap = sub_graphics._layout(clean, full - 230, st, dharma)       # JR Fasi: 230 px più basso
+        self.assertGreater(top.height, top0.height)
+        self.assertGreater(gap, gap0)
+        before = top0.height + bot0.height + full + 2 * gap0
+        after = top.height + bot.height + full - 230 + 2 * gap
+        self.assertLess(before - after, 60)                                        # quasi tutto lo spazio riusato
 
     def test_missing_number_raises(self):
         with self.assertRaises(sub_graphics.SubstitutionGraphicUnavailable):

@@ -35,6 +35,9 @@ TAG_FILL = .8                                         # OUT occupa al massimo qu
 TAG_SCALE = .64                                       # trama di IN / OUT sempre a questa scala: linee uguali ovunque
 TAG_LINE = 52                                         # le linee staccano dal fondo di tanto (0-255), in ogni colore
 WORD_SRC = 560                                        # senza JR Fasi: SUB / SUBS in Dharma a questa altezza, poi stretto
+WORD_W = 720                                          # larghezza massima di SUB / SUBS in JR Fasi (frecce comprese ci sta)
+GROW_MAX = 1.5                                        # righe IN / OUT fino a tanto più grandi se SUB / SUBS lascia spazio
+GAP_MAX = 1.8                                         # e spazi tra le parti fino a tanto più larghi
 TEXT = '#EDEDED'
 INK = '#151515'
 OUT_TAG = '#CFCFCF'
@@ -279,9 +282,34 @@ def _word(n, assets, font):
     path = Path(assets) / 'fonts' / P.PHASE_FONT
     if path.is_file():
         line = P._font_line(text, ImageFont.truetype(str(path), P.PHASE_FONT_SIZE))
-        return ImageOps.contain(line, (w, h), Image.Resampling.LANCZOS)
+        return ImageOps.contain(line, (WORD_W if n <= 5 else w, h), Image.Resampling.LANCZOS)
     word = _tight_text(text, WORD_SRC, font)
     return word.resize((min(word.width, w), h), Image.Resampling.LANCZOS)
+
+
+def _layout(clean, word_h, st, font):
+    """Righe di chi entra e di chi esce, e spazio tra le parti. Il blocco occupa quanto con SUB / SUBS
+    alto WORD_H (il Dharma di prima): JR Fasi è largo e viene più basso, così lo spazio avanzato va
+    alle righe (fino a GROW_MAX volte) e agli spazi (fino a GAP_MAX volte) e non resta vuoto sopra e sotto."""
+    n = len(clean)
+    base = LINE.get(n, 34)
+    gap0 = 50 if n < 4 else 38 if n <= 5 else 30 if n <= 8 else 26
+
+    def blocks(f):
+        lh = round(base * f)
+        return (_fit(_block([i for _, i in clean], True, lh, st, font), X1 - X0 - 100),
+                _fit(_block([o for o, _ in clean], False, lh, st, font), X1 - X0 - 100))
+
+    top, bot = blocks(1)
+    target = top.height + bot.height + WORD_H.get(n, 160) + 2 * gap0
+    f = 1.
+    while f + .05 <= GROW_MAX + 1e-6:
+        t, b = blocks(f + .05)
+        if t.height + b.height + word_h + 2 * gap0 * (f + .05) > target:
+            break
+        f, top, bot = f + .05, t, b
+    gap = min(gap0 * GAP_MAX, max(gap0, (target - top.height - bot.height - word_h) / 2))
+    return top, bot, round(gap)
 
 
 def render(pairs, *, home_name, away_name, home_id, away_id, kit='home', competition='',
@@ -308,11 +336,8 @@ def render(pairs, *, home_name, away_name, home_id, away_id, kit='home', competi
     st = Style(key, assets)
     card = Image.open(assets / 'portrait' / f'{key}_clean_1086x1448.png').convert('RGBA')
     n = len(clean)
-    line_h = LINE.get(n, 34)
     word = st.word(_word(n, assets, font))
-    top = _fit(_block([i for _, i in clean], True, line_h, st, font), X1 - X0 - 100)
-    bot = _fit(_block([o for o, _ in clean], False, line_h, st, font), X1 - X0 - 100)
-    gap = 50 if n < 4 else 38 if n <= 5 else 30 if n <= 8 else 26
+    top, bot, gap = _layout(clean, word.height, st, font)
 
     # blocco centrato tra il bordo alto e gli stemmi
     crest_top = Y1 - 40 - CREST_HEIGHT
