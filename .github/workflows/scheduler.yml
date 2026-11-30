@@ -100,7 +100,7 @@ jobs:
         run: |
           gh api \
             "repos/${{ github.repository }}/actions/workflows/scheduler.yml/runs?status=completed&per_page=100" \
-            --jq '.workflow_runs | sort_by(.created_at) | reverse | .['"$KEEP"':] | .[].id' |
+            --jq '.workflow_runs | sort_by(.created_at) | reverse | .['"$KEEP"':] | ([.[] | select(.conclusion == "failure" or .conclusion == "timed_out")][:3] | map(.id)) as $tenuti | .[] | select(.id as $i | $tenuti | index($i) | not) | .id' |
           while read -r RUN_ID; do
             if [ -n "$RUN_ID" ]; then
               echo "Elimino run $RUN_ID"
