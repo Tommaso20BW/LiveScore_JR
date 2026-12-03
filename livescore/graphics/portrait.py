@@ -555,7 +555,8 @@ def event(
         panel.alpha_composite(textured(heading, key, assets, color=AWAY_DARK) if key == 'away' else letters(heading))
 
     if path:
-        with Image.open(path) as raw:
+        from livescore.graphics.cutout import clean_path
+        with Image.open(clean_path(path)) as raw:
             if not g._has_real_transparency(raw):
                 raise g.GoalGraphicUnavailable('PNG giocatore non scontornato')
 
