@@ -867,7 +867,8 @@ def phase(
             draw.line((0, y, iw, y), fill=(0, 0, 0, round(240 * max(0, (y - ih * .48) / (ih * .52)) ** 1.1)))
         bg.alpha_composite(fade)
         card.alpha_composite(bg, (sm, sm))
-        # La persona esce dal riquadro in alto, a destra e a sinistra, sopra la cornice (mai sotto).
+        # La persona esce dal riquadro solo in alto, sopra la cornice (mai ai lati né sotto: i lati sono
+        # solo per il Player of the Month).
         out_file = Path(layers) / 'player_out.png'
         top_file = Path(layers) / 'player_top.png'
         if out_file.is_file():
@@ -887,8 +888,8 @@ def phase(
             y = sm - round(over * scale)
             layer = Image.new('RGBA', card.size)
             layer.alpha_composite(wide, (max(0, x), max(0, y)), (max(0, -x), max(0, -y)))
-            hole = Image.new('L', card.size, 255)
-            hole.paste(0, (sm, sm, sm + iw, card.height))     # dentro il riquadro e sotto: niente
+            hole = Image.new('L', card.size, 0)
+            hole.paste(255, (sm, 0, sm + iw, sm))             # solo la fascia sopra il riquadro
             layer.putalpha(ImageChops.multiply(layer.getchannel('A'), hole))
             # Stessa sfumatura scura del riquadro verso il basso, cosi' ai lati non c'e' stacco.
             rows = np.arange(card.height, dtype=np.float32) - sm
