@@ -32,5 +32,10 @@ class PhaseScorersTests(unittest.TestCase):
         events = [goal('Own Player', '15', 1, kind='own goal'),
                   goal('Away Player', '30', 1, team='2', kind='penalty goal')]
         result = bot.phase_scorers_line(events, '111', '2', 'half')
-        self.assertIn('(Autogol)', result)
-        self.assertIn("30'", result)
+        self.assertIn("15' (aut.) O. Player", result)
+        self.assertIn("30' (rig.) A. Player", result)
+
+    def test_doppietta_con_un_rigore_una_voce_sola(self):
+        events = [goal('Dusan Vlahovic', '25', 1), goal('Dusan Vlahovic', '40', 1, kind='penalty goal')]
+        result = bot.phase_scorers_line(events, '111', '2', 'half')
+        self.assertIn("25', 40' (rig.) D. Vlahovic</i>", result)

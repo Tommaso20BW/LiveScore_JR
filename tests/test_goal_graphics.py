@@ -511,7 +511,7 @@ class GoalGraphicsTests(unittest.TestCase):
         scorer_line, assist_line = bot.goal_player_lines(
             "Opponent Player", "Other Player", "own goal", "111"
         )
-        self.assertIn("(Autogol)", scorer_line)
+        self.assertIn("(aut.)", scorer_line)
         self.assertNotIn("(AUTOGOL)", scorer_line)
         self.assertEqual(assist_line, "")
 
@@ -519,7 +519,7 @@ class GoalGraphicsTests(unittest.TestCase):
         scorer_line, _ = bot.goal_player_lines(
             "Kenan Yildiz", "", "penalty goal", "111"
         )
-        self.assertIn("(Rig.)", scorer_line)
+        self.assertIn("(rig.)", scorer_line)
         self.assertNotIn("(RIGORE)", scorer_line)
 
     def test_unknown_scorer_renders_card_without_player_cutout(self):

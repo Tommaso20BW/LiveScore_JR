@@ -32,16 +32,23 @@ def phase_scorers_line(events, home_id, away_id, kind):
         team = str(goal_scoring_team_id(event, home_id, away_id))
         if team not in teams:
             continue
-        suffix = ' (Autogol)' if event['type'] == 'own goal' else ''
-        key = (txt.fmt_player(event['player_name']), suffix)
-        teams[team].setdefault(key, []).append(display)
+        teams[team].setdefault(txt.fmt_player(event['player_name']), []).append(scorer_minute(event, display))
     parts = []
     for grouped in teams.values():
-        entries = [', '.join(f"{minute}'" for minute in minutes) + f' {player}{suffix}'
-                   for (player, suffix), minutes in grouped.items()]
+        entries = [f"{', '.join(minutes)} {player}" for player, minutes in grouped.items()]
         if entries:
             parts.append(', '.join(entries))
     return f"{E_BALL} <i>{' // '.join(parts)}</i>\n" if parts else ''
+
+
+GOAL_TAGS = {'penalty goal': ' (rig.)', 'own goal': ' (aut.)'}
+
+
+def scorer_minute(event, display=None):
+    """Minuto del gol nella riga dei marcatori, con (rig.) / (aut.) subito dopo : così una doppietta con un
+    solo rigore resta una voce sola e si vede quale: "25', 60' (rig.) Vlahovic"."""
+    display = display if display is not None else str(event.get('minute_disp') or event.get('minute', ''))
+    return f"{display}'" + GOAL_TAGS.get(event.get('type'), '')
 
 
 def goal_scoring_team_id(event: dict, home_id: str, away_id: str) -> str:
@@ -65,10 +72,7 @@ def goal_player_lines(
         return "", ""
 
     player_text = txt.fmt_player(player_name)
-    if goal_type == "own goal":
-        player_text += " (Autogol)"
-    elif goal_type == "penalty goal":
-        player_text += " (Rig.)"
+    player_text += GOAL_TAGS.get(goal_type, '')
 
     scorer_line = f"{E_BALL} <i>{player_text}</i>\n"
     registered = goal_graphics.find_player(html.unescape(player_name)) is not None

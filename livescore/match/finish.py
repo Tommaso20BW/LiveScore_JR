@@ -124,21 +124,9 @@ def handle_finish(ctx: MatchContext) -> Flow | None:
                     if fmt.goal_scoring_team_id(e, ctx.home_id, ctx.away_id) != team_id:
                         continue
                     ps = txt.fmt_player(e["player_name"])
-                    if e["type"] == "own goal":
-                        suffix = " (Autogol)"
-                    else:
-                        suffix = ""          # i rigori contano come gol normali
-                    key = (ps, suffix)
-                    if key not in grouped:
-                        grouped[key] = []
-                    # Usa minute_disp per preservare il formato recupero
-                    # (es. "90+6" invece di 96). Fallback all'intero.
-                    grouped[key].append(e.get("minute_disp") or str(e["minute"]))
-                result = []
-                for (ps, suffix), minutes in grouped.items():
-                    mins_str = ", ".join(f"{m}'" for m in minutes)
-                    result.append(f"{mins_str} {ps}{suffix}")
-                return result
+                    # minute_disp: formato recupero ("90+6", non 96); (rig.) / (aut.) dopo il minuto
+                    grouped.setdefault(ps, []).append(fmt.scorer_minute(e, e.get("minute_disp") or str(e["minute"])))
+                return [f"{', '.join(minutes)} {ps}" for ps, minutes in grouped.items()]
 
             home_scorers = _build_scorers_list(ctx.home_id)
             away_scorers = _build_scorers_list(ctx.away_id)

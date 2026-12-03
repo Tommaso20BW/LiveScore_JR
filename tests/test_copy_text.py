@@ -16,10 +16,10 @@ class CopyTextTest(unittest.TestCase):
 
     def test_names_with_spaces_initials_and_own_goal(self):
         text = ("<b>FINE PRIMO TEMPO 🏁</b>\n\nAZ Alkmaar 0-<b>2 Juventus</b>\n"
-                "⚽️ <i>19', 45+1' Kolo Muani, 37' I. Saibari (Autogol)</i>\n\n🇪🇺 #AZJuve")
+                "⚽️ <i>19', 45+1' (rig.) Kolo Muani, 37' (aut.) I. Saibari</i>\n\n🇪🇺 #AZJuve")
         self.assertEqual(copy_text.x_text(text, 'AZ Alkmaar', 'Juventus'),
                          "FINE PRIMO TEMPO 🏁\n\n#AZAlkmaar 0-2 #Juventus\n"
-                         "⚽️ 19', 45+1' #KoloMuani, 37' #Saibari (Autogol)\n\n🇪🇺 #AZJuve")
+                         "⚽️ 19', 45+1' (rig.) #KoloMuani, 37' (aut.) #Saibari\n\n🇪🇺 #AZJuve")
 
     def test_no_goals_and_custom_emoji(self):
         text = ('<b>FINE PRIMO TEMPO 🏁</b>\n\nJuventus 0-0 Venezia\n\n'

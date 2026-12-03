@@ -34,11 +34,10 @@ def tag(name: str) -> str:
 
 
 def _scorers(line: str) -> str:
-    """⚽️ 37' Cambiaso, 43' Ekhator // 15' Satka  ->  ⚽️ 37' #Cambiaso, 43' #Ekhator // 15' #Satka"""
+    """⚽️ 37' Cambiaso, 43', 60' (rig.) Vlahovic // 15' Satka  ->  ⚽️ 37' #Cambiaso, 43', 60' (rig.) #Vlahovic // 15' #Satka"""
     def one(match):
-        own = match.group(3) or ''
-        return f"{match.group(1)} {tag(match.group(2))}{own}"
-    return re.sub(r"(\d+(?:\+\d+)?['’]) ([^,/(]+?)( \(Autogol\))?(?=,|\s//|$)", one, line)
+        return f"{match.group(1)} {tag(match.group(2))}"
+    return re.sub(r"(\d+(?:\+\d+)?['’](?: \((?:rig|aut)\.\))?) ([^\d,/(][^,/(]*?)(?=,|\s//|$)", one, line)
 
 
 def x_text(text: str, home: str, away: str) -> str:

@@ -296,11 +296,11 @@ class BotJrCopyTests(unittest.TestCase):
             self.assertIn('#Juventus 2-0 #Inter', media['caption'])        # didascalia aggiornata
 
             channel = ('<b>FINE PRIMO TEMPO 🏁</b>\n\n<b>Juventus 2</b>-0 Inter\n'
-                       '⚽️ <i>3\' Yildiz, 9\' Yildiz</i>\n\n🇮🇹 #JuveInter')
+                       '⚽️ <i>3\', 9\' (rig.) Yildiz</i>\n\n🇮🇹 #JuveInter')
             self.assertTrue(desk.final_text('half', channel))
             cap = self.calls(desk, 'editMessageCaption')[-1]
             self.assertEqual(cap['message_id'], copy_id)
-            self.assertIn("⚽️ 3' #Yildiz, 9' #Yildiz", cap['caption'])
+            self.assertIn("⚽️ 3', 9' (rig.) #Yildiz", cap['caption'])
             self.assertNotIn('<b>', cap['caption'])
             desk._sync_copy('half', True)                  # dopo il testo vero la didascalia resta quella
             media = json.loads(self.calls(desk, 'editMessageMedia')[-1]['media'])
