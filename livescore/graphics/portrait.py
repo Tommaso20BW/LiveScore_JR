@@ -18,6 +18,8 @@ NAME_TOP = 1254 + BOTTOM_SHIFT
 NAME_FONT = 'fonts/Inter-Medium.ttf'
 NAME_FONT_SIZE = 29
 NAME_TRACKING = 0
+# (RIGORE) / (AUTOGOL) sotto il nome: più piccolo, un po' spaziato, centrato.
+TAG_FONT_SIZE, TAG_TRACKING, TAG_GAP = 20, 2, 9
 # Top row under the heading: score on the left and minute on the right when True.
 SCORE_LEFT = True
 
@@ -659,7 +661,7 @@ def event(
     for mark, x in centered_logo_positions(marks, W / 2):
         soft_place(card, mark, (x, round(crest_cy - mark.height / 2)), blur=6, opacity=.50, key=key)
 
-    center_name(card, (scorer_name + suffix).upper(), key=key, assets=assets)
+    center_name(card, scorer_name.upper(), key=key, assets=assets, tag=suffix.strip().upper())
 
     return g.RenderedGoal(
         png(brand(card, key, assets)),
@@ -1074,11 +1076,18 @@ def name_layer(label, assets, size=None, tracking=None):
     return layer.crop(layer.getchannel('A').getbbox())
 
 
-def center_name(card, label, *, key=None, assets=None):
-    layer = name_layer(label, assets if assets is not None else g.DEFAULT_ASSET_DIR)
-    if key and assets is not None:
-        # Stessa texture del kit dei loghi e della scritta GOAL/SAVED, non bianco piatto.
-        # UCL: sfumatura casuale con texture, come le scritte.
-        layer = (ucl_gradient(layer, assets, random.Random(), stops=UCL_TEXT_GRADIENT) if key == 'ucl'
-                 else textured(layer, key, assets, True))
+def center_name(card, label, *, key=None, assets=None, tag=''):
+    """Nome del giocatore centrato; tag ("(RIGORE)", "(AUTOGOL)") più piccolo sotto il nome, centrato."""
+    def paint(layer):
+        if key and assets is not None:
+            # Stessa texture del kit dei loghi e della scritta GOAL/SAVED, non bianco piatto.
+            # UCL: sfumatura casuale con texture, come le scritte.
+            layer = (ucl_gradient(layer, assets, random.Random(), stops=UCL_TEXT_GRADIENT) if key == 'ucl'
+                     else textured(layer, key, assets, True))
+        return layer
+    folder = assets if assets is not None else g.DEFAULT_ASSET_DIR
+    layer = paint(name_layer(label, folder))
     card.alpha_composite(layer, ((card.width - layer.width) // 2, NAME_TOP))
+    if tag:
+        small = paint(name_layer(tag, folder, TAG_FONT_SIZE, TAG_TRACKING))
+        card.alpha_composite(small, ((card.width - small.width) // 2, NAME_TOP + layer.height + TAG_GAP))

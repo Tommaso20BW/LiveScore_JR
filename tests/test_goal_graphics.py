@@ -554,7 +554,8 @@ class GoalGraphicsTests(unittest.TestCase):
                 registry_path=self.registry,
             )
         self.assertIsNone(own_goal.player)
-        self.assertEqual(draw_name.call_args.args[1], "OPPONENT PLAYER (AUTOGOL)")
+        self.assertEqual(draw_name.call_args.args[1], "OPPONENT PLAYER")
+        self.assertEqual(draw_name.call_args.kwargs["tag"], "(AUTOGOL)")      # sotto il nome
 
         with patch.object(portrait_graphics, "center_name") as draw_name:
             penalty = goal_graphics.render_goal_card(
@@ -570,7 +571,8 @@ class GoalGraphicsTests(unittest.TestCase):
                 registry_path=self.registry,
             )
         self.assertIsNotNone(penalty.player)
-        self.assertEqual(draw_name.call_args.args[1], "KENAN YILDIZ (RIGORE)")
+        self.assertEqual(draw_name.call_args.args[1], "KENAN YILDIZ")
+        self.assertEqual(draw_name.call_args.kwargs["tag"], "(RIGORE)")
 
     def test_shootout_goal_never_renders_a_goal_card(self):
         with patch.object(bot, "GOAL_GRAPHICS_ENABLED", True), patch.object(
