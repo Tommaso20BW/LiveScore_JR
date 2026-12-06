@@ -312,7 +312,7 @@ jobs:
           # Cancella i run COMPLETATI di questo stesso workflow,
           # tenendo solo gli ultimi $KEEP.
           gh api "repos/${{ github.repository }}/actions/workflows/main_espn.yml/runs?status=completed&per_page=100" \
-            --jq '.workflow_runs | sort_by(.created_at) | reverse | .['"$KEEP"':] | ([.[] | select(.conclusion == "failure" or .conclusion == "timed_out")][:3] | map(.id)) as $tenuti | .[] | select(.id as $i | $tenuti | index($i) | not) | .id' |
+            --jq '.workflow_runs | sort_by(.created_at) | reverse | .['"$KEEP"':] | ([.[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled")][:3] | map(.id)) as $tenuti | .[] | select(.id as $i | $tenuti | index($i) | not) | .id' |
           while read -r RUN_ID; do
             echo "Elimino run $RUN_ID"
             gh api -X DELETE "repos/${{ github.repository }}/actions/runs/$RUN_ID" || true
