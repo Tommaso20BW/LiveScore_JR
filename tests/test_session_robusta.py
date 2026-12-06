@@ -48,8 +48,8 @@ class FineWorkerTests(unittest.TestCase):
         from PIL import Image
         from livescore.graphics import phase_layers
         job = {'event': threading.Event(), 'png': None}
-        killed = SimpleNamespace(returncode=-9, stderr='Killed')
-        with patch.object(phase_layers, '_worker', return_value=killed):
+
+        with patch.object(phase_layers, '_worker_cut', side_effect=RuntimeError('scontorno: processo uscito (codice -9)')):
             phase_layers._run_fine(job, Image.new('RGB', (8, 8)))
         self.assertTrue(job['event'].is_set())
         self.assertIsNone(job['png'])

@@ -208,32 +208,87 @@ def _fine_model():
     return _fine_session
 
 
-# Lo scontorno fine gira in un processo a parte (fine_worker.py): una foto arriva a ~8 GB
-# di memoria e, se finisce, deve morire solo lui, mai il live.
+# Lo scontorno fine gira in un processo a parte (fine_worker.py), sempre acceso col modello
+# caricato: una foto arriva a ~8 GB di memoria e, se finisce, deve morire solo lui, mai il live.
 FINE_TIMEOUT = float(os.getenv('PHASE_FINE_TIMEOUT', '180'))
+_worker_proc = None
+_worker_lines = None
+_worker_lock = __import__('threading').Lock()
 
 
-def _worker(args, timeout):
+def _stop_worker():
+    global _worker_proc
+    proc, _worker_proc = _worker_proc, None
+    if proc is not None and proc.poll() is None:
+        proc.kill()
+
+
+def _start_worker(timeout):
+    """Processo dello scontorno fine pronto (lo avvia o lo riavvia se e' morto)."""
+    global _worker_proc, _worker_lines
+    import atexit
+    import queue
     import subprocess
     import sys
+    import threading
+    if _worker_proc is not None and _worker_proc.poll() is None:
+        return
     root = str(Path(__file__).resolve().parents[2])
     env = dict(os.environ)
     env['PYTHONPATH'] = root + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
-    return subprocess.run([sys.executable, '-m', 'livescore.graphics.fine_worker', *args],
-                          cwd=root, env=env, capture_output=True, text=True, errors='replace',
-                          timeout=timeout)
+    proc = subprocess.Popen([sys.executable, '-m', 'livescore.graphics.fine_worker'], cwd=root, env=env,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            text=True, errors='replace', bufsize=1)
+    lines = queue.Queue()
+
+    def read():
+        for line in proc.stdout:
+            lines.put(line.strip())
+        lines.put(None)                      # processo finito (anche ucciso per memoria)
+
+    threading.Thread(target=read, name='fine-worker-out', daemon=True).start()
+    _worker_proc, _worker_lines = proc, lines
+    atexit.register(_stop_worker)
+    _answer(timeout, 'avvio')
+
+
+def _answer(timeout, what):
+    import queue
+    try:
+        line = _worker_lines.get(timeout=timeout)
+    except queue.Empty:
+        _stop_worker()
+        raise TimeoutError(f'{what}: nessuna risposta in {timeout:.0f} s') from None
+    if line is None:
+        code = _worker_proc.poll() if _worker_proc is not None else None
+        _stop_worker()
+        raise RuntimeError(f'{what}: processo uscito (codice {code})')
+    return line
+
+
+def _worker_cut(source, target, timeout=None):
+    timeout = FINE_TIMEOUT if timeout is None else timeout
+    with _worker_lock:
+        _start_worker(timeout * 2)
+        try:
+            _worker_proc.stdin.write(f'{source}\t{target}\n')
+            _worker_proc.stdin.flush()
+        except OSError as exc:
+            _stop_worker()
+            raise RuntimeError(f'processo non raggiungibile: {exc}') from None
+        line = _answer(timeout, 'scontorno')
+    if line != 'ok':
+        raise RuntimeError(line)
 
 
 def warm_up_fine():
-    """Scarica/carica il modello fine in anticipo (in un processo a parte)."""
+    """Avvia il processo dello scontorno fine e carica il modello (una volta sola)."""
     if FINE_MODEL:
-        result = _worker(['--warm'], FINE_TIMEOUT * 2)
-        if result.returncode:
-            raise RuntimeError(f'modello fine non pronto (codice {result.returncode})')
+        with _worker_lock:
+            _start_worker(FINE_TIMEOUT * 2)
 
 
 def _run_fine(job, image):
-    import subprocess
     import tempfile
     import time
 
@@ -243,14 +298,9 @@ def _run_fine(job, image):
         with tempfile.TemporaryDirectory(prefix='fine-') as folder:
             source, target = Path(folder) / 'in.png', Path(folder) / 'out.png'
             image.convert('RGB').save(source, 'PNG')
-            result = _worker([str(source), str(target)], FINE_TIMEOUT)
-            if result.returncode or not target.is_file():
-                tail = (result.stderr or '').strip().splitlines()[-1:] or ['']
-                raise RuntimeError(f'processo uscito con codice {result.returncode} {tail[0][:160]}')
+            _worker_cut(source, target)
             job['png'] = target.read_bytes()
         log_line('INFO', 'PHOTO', f'Scontorno fine pronto in {time.time() - started:.1f} s')
-    except subprocess.TimeoutExpired:
-        log_line('WARN', 'PHOTO', 'Scontorno fine troppo lento: resta quello veloce')
     except Exception as exc:  # noqa: BLE001 - si ripiega sullo scontorno veloce
         log_line('WARN', 'PHOTO', f'Scontorno fine non riuscito: {type(exc).__name__}: {exc}')
     finally:
