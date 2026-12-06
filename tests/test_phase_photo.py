@@ -551,3 +551,28 @@ class SimulationClockTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CrashCleanupTests(unittest.TestCase):
+    def test_restart_deletes_messages_left_by_crashed_process(self):
+        desk = make_desk(bot_chat_id='99')
+        c = ctx('2H', 85)
+        c.state['photo_msgs'] = [['42', 7], ['99', 8]]
+        with patch.object(pp.threading, 'Thread') as thread:
+            desk._track_messages(c)
+        target, args = thread.call_args.kwargs['target'], thread.call_args.kwargs['args']
+        target(*args)
+        deleted = [(p['chat_id'], p['message_id']) for m, p in desk.http.calls if m == 'deleteMessage']
+        self.assertEqual(deleted, [('42', 7), ('99', 8)])
+        self.assertEqual(c.state['photo_msgs'], [])
+
+    def test_sent_messages_are_saved_in_state(self):
+        desk = make_desk(bot_chat_id='99')
+        c = ctx('2H', 85)
+        desk._track_messages(c)
+        desk.messages.append(5)
+        desk.slots['end']['copy_id'] = 6
+        desk._track_messages(c)
+        self.assertEqual(c.state['photo_msgs'], [['42', 5], ['99', 6]])
+        desk._track_messages(c)        # secondo giro: nessun vecchio messaggio da cancellare
+        self.assertFalse(any(m == 'deleteMessage' for m, _ in desk.http.calls))

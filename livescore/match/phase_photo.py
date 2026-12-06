@@ -178,6 +178,7 @@ class Desk:
         self.prompting: set[str] = set()
         self.messages: list[int] = []
         self.warned = False
+        self.orphans_checked = False         # messaggi lasciati da un processo crashato: gia' visti?
 
     # ------------------------------------------------------------------
     @property
@@ -230,6 +231,7 @@ class Desk:
 
     def tick(self, ctx) -> None:
         self.update(ctx)
+        self._track_messages(ctx)
         if not self.eligible:
             return
         if not self.configured:
@@ -242,6 +244,52 @@ class Desk:
             self.prompt_async(slot)
         self._refresh_copies()
         self._preload_snapshots(ctx)
+
+    # ------------------------------------------------------------------
+    # Messaggi da cancellare anche dopo un crash
+    # ------------------------------------------------------------------
+    STATE_KEY = "photo_msgs"
+
+    def sent_messages(self) -> list[list]:
+        """[chat, id] di avvisi (chat privata) e copie/testi su Bot JR ancora in giro."""
+        with self.lock:
+            out = [[self.chat_id, m] for m in self.messages]
+            bot = self.bot_chat_id
+            for state in self.slots.values():
+                out += [[bot, i] for i in (state["copy_id"], state["text_id"], state["x_id"]) if i]
+        return sorted(out, key=lambda x: (str(x[0]), int(x[1])))
+
+    def _track_messages(self, ctx) -> None:
+        """Salva sul Gist gli id dei messaggi mandati: se il processo muore, quello che riparte
+        li cancella (altrimenti avvisi e copie su Bot JR resterebbero doppi)."""
+        state = getattr(ctx, "state", None)
+        if not isinstance(state, dict):
+            return
+        if not self.orphans_checked:
+            self.orphans_checked = True
+            old = [m for m in state.get(self.STATE_KEY) or []
+                   if isinstance(m, (list, tuple)) and len(m) == 2 and m[0] and m[1]]
+            if old:
+                log_line("INFO", "PHOTO", f"Riavvio: cancello {len(old)} messaggi del processo precedente")
+                threading.Thread(target=self._delete_orphans, args=(old,), name="photo-orphans",
+                                 daemon=True).start()
+            state[self.STATE_KEY] = []
+        current = self.sent_messages()
+        if current != state.get(self.STATE_KEY):
+            state[self.STATE_KEY] = current
+            try:
+                from livescore.state import gist
+                with gist.background():
+                    gist.salva_stato_su_gist(state)
+            except Exception as exc:
+                log_line("DEBUG", "PHOTO", f"Messaggi non salvati sul Gist: {exc}")
+
+    def _delete_orphans(self, messages) -> None:
+        for chat, message_id in messages:
+            try:
+                self._call("deleteMessage", {"chat_id": str(chat), "message_id": int(message_id)})
+            except Exception as exc:
+                log_line("DEBUG", "PHOTO", f"Messaggio vecchio non cancellato ({message_id}): {exc}")
 
     def _preload_snapshots(self, ctx) -> None:
         hook = SNAPSHOT_PRELOAD
