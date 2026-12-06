@@ -208,24 +208,49 @@ def _fine_model():
     return _fine_session
 
 
+# Lo scontorno fine gira in un processo a parte (fine_worker.py): una foto arriva a ~8 GB
+# di memoria e, se finisce, deve morire solo lui, mai il live.
+FINE_TIMEOUT = float(os.getenv('PHASE_FINE_TIMEOUT', '180'))
+
+
+def _worker(args, timeout):
+    import subprocess
+    import sys
+    root = str(Path(__file__).resolve().parents[2])
+    env = dict(os.environ)
+    env['PYTHONPATH'] = root + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
+    return subprocess.run([sys.executable, '-m', 'livescore.graphics.fine_worker', *args],
+                          cwd=root, env=env, capture_output=True, text=True, errors='replace',
+                          timeout=timeout)
+
+
 def warm_up_fine():
-    """Carica il modello fine in anticipo (all'avvio del servizio)."""
+    """Scarica/carica il modello fine in anticipo (in un processo a parte)."""
     if FINE_MODEL:
-        _fine_model()
+        result = _worker(['--warm'], FINE_TIMEOUT * 2)
+        if result.returncode:
+            raise RuntimeError(f'modello fine non pronto (codice {result.returncode})')
 
 
 def _run_fine(job, image):
+    import subprocess
+    import tempfile
     import time
 
     from livescore.core.log import log_line
     started = time.time()
     try:
-        from rembg import remove
-        out = refine_cutout(remove(image.convert('RGB'), session=_fine_model()).convert('RGBA'))
-        buffer = io.BytesIO()
-        out.save(buffer, 'PNG')
-        job['png'] = buffer.getvalue()
+        with tempfile.TemporaryDirectory(prefix='fine-') as folder:
+            source, target = Path(folder) / 'in.png', Path(folder) / 'out.png'
+            image.convert('RGB').save(source, 'PNG')
+            result = _worker([str(source), str(target)], FINE_TIMEOUT)
+            if result.returncode or not target.is_file():
+                tail = (result.stderr or '').strip().splitlines()[-1:] or ['']
+                raise RuntimeError(f'processo uscito con codice {result.returncode} {tail[0][:160]}')
+            job['png'] = target.read_bytes()
         log_line('INFO', 'PHOTO', f'Scontorno fine pronto in {time.time() - started:.1f} s')
+    except subprocess.TimeoutExpired:
+        log_line('WARN', 'PHOTO', 'Scontorno fine troppo lento: resta quello veloce')
     except Exception as exc:  # noqa: BLE001 - si ripiega sullo scontorno veloce
         log_line('WARN', 'PHOTO', f'Scontorno fine non riuscito: {type(exc).__name__}: {exc}')
     finally:

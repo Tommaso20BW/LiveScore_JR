@@ -39,3 +39,17 @@ class RestartTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FineWorkerTests(unittest.TestCase):
+    def test_killed_worker_falls_back_to_fast_cutout(self):
+        import threading
+        from types import SimpleNamespace
+        from PIL import Image
+        from livescore.graphics import phase_layers
+        job = {'event': threading.Event(), 'png': None}
+        killed = SimpleNamespace(returncode=-9, stderr='Killed')
+        with patch.object(phase_layers, '_worker', return_value=killed):
+            phase_layers._run_fine(job, Image.new('RGB', (8, 8)))
+        self.assertTrue(job['event'].is_set())
+        self.assertIsNone(job['png'])
