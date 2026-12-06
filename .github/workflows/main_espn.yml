@@ -283,19 +283,19 @@ jobs:
           # La sync dei loghi gira gia' in background dal workflow (con un nuovo tentativo):
           # il bot non ne avvia una seconda sugli stessi file.
           FCLOGO_SYNC_DONE: 'true'
-        # Crash: riparte da solo dallo stato sul Gist (massimo 3 volte). Uscita pulita o job
+        # Crash: riparte da solo dallo stato sul Gist (massimo 8 volte). Uscita pulita o job
         # annullato (codici da 128 in su): nessun riavvio. 137 = processo ucciso per memoria
         # finita (es. scontorno foto pesante): quello riparte.
         run: |
           set +e
-          for attempt in 1 2 3 4; do
+          for attempt in 1 2 3 4 5 6 7 8 9; do
             python -u -m livescore run
             code=$?
-            if [ "$code" -eq 0 ] || { [ "$code" -ge 128 ] && [ "$code" -ne 137 ]; } || [ "$attempt" -eq 4 ]; then
+            if [ "$code" -eq 0 ] || { [ "$code" -ge 128 ] && [ "$code" -ne 137 ]; } || [ "$attempt" -eq 9 ]; then
               exit "$code"
             fi
-            echo "::warning::Live Score uscito con codice $code: riavvio $attempt/3"
-            sleep 3
+            echo "::warning::Live Score uscito con codice $code: riavvio $attempt/8"
+            sleep 10
           done
 
       - name: Esito sync loghi FCLogo

@@ -16,6 +16,83 @@ from livescore.match.context import Flow, MatchContext
 from livescore.state import gist
 
 
+# Avvio: quante volte riprovare la ricerca della partita e la lettura del Gist prima di arrendersi.
+SEARCH_ATTEMPTS = 4
+SEARCH_PAUSE = 30
+GIST_ATTEMPTS = 10
+GIST_PAUSE = 30
+
+
+_step_errors: dict[str, tuple[str, int]] = {}
+
+
+def _step(ctx, name, fn):
+    """Un gestore che va in errore non blocca gli altri (soprattutto FINE PARTITA).
+    Lo stesso errore che si ripete a ogni giro va nel log solo ogni 20 volte."""
+    try:
+        return fn(ctx)
+    except Exception as e:
+        text = f"{type(e).__name__}: {e}"
+        last, count = _step_errors.get(name, ("", 0))
+        count = count + 1 if text == last else 1
+        _step_errors[name] = (text, count)
+        if count == 1 or count % 20 == 0:
+            again = f" (x{count})" if count > 1 else ""
+            log_line("ERROR", "SYSTEM", f"{name} fallito{again}: {text}")
+        return None
+
+
+def _partita_da_stato():
+    """Riavvio a partita in corso: se ESPN non la trova nella ricerca, si riprende quella del Gist
+    (non ancora finita) leggendola direttamente."""
+    ok, state = gist.leggi_stato_da_gist()
+    if not ok or not isinstance(state, dict):
+        return None
+    event_id, slug = state.get("event_id"), state.get("league_slug")
+    if not event_id or not slug or "FT" in (state.get("sent_periods") or []):
+        return None
+    data = espn_client.fetch_evento(event_id, slug)
+    try:
+        competitors = data["header"]["competitions"][0]["competitors"]
+    except Exception:
+        return None
+    log_line("INFO", "MATCH", f"Ricerca ESPN vuota: riprendo la partita del Gist | event_id={event_id}")
+    return {"event_id": event_id, "league_slug": slug,
+            "league_name": state.get("league_name") or slug, "competitors": competitors}
+
+
+def _trova_partita(team_id):
+    for attempt in range(SEARCH_ATTEMPTS):
+        partita = espn_client.trova_partita_oggi(team_id)
+        if partita:
+            return partita
+        try:
+            partita = _partita_da_stato()
+        except Exception as e:
+            log_line("WARN", "MATCH", f"Ripresa dal Gist non riuscita: {type(e).__name__}: {e}")
+            partita = None
+        if partita:
+            return partita
+        if attempt + 1 < SEARCH_ATTEMPTS:
+            log_line("RETRY", "MATCH", f"Partita non trovata | nuovo tentativo tra {SEARCH_PAUSE}s "
+                     f"({attempt + 1}/{SEARCH_ATTEMPTS})")
+            time.sleep(SEARCH_PAUSE)
+    return None
+
+
+def _leggi_stato():
+    """Stato dal Gist; GitHub giu' per qualche minuto non deve far perdere la partita."""
+    for attempt in range(GIST_ATTEMPTS):
+        ok, state = gist.leggi_stato_da_gist()
+        if ok:
+            return True, state
+        if attempt + 1 < GIST_ATTEMPTS:
+            log_line("RETRY", "STATE", f"Gist illeggibile | riprovo tra {GIST_PAUSE}s "
+                     f"({attempt + 1}/{GIST_ATTEMPTS})")
+            time.sleep(GIST_PAUSE)
+    return False, None
+
+
 def avvia_ciclo_partita():
     ctx = MatchContext()
     team_id = str(settings.TEAM_ID).strip()
@@ -24,7 +101,7 @@ def avvia_ciclo_partita():
         heartbeat_seconds=settings.LIVE_LOG_HEARTBEAT_MINUTES * 60,
     )
 
-    ctx.partita = espn_client.trova_partita_oggi(team_id)
+    ctx.partita = _trova_partita(team_id)
     if not ctx.partita:
         log_line("INFO", "MATCH", f"Nessuna partita trovata | team_id={team_id}")
         return
@@ -33,7 +110,7 @@ def avvia_ciclo_partita():
     ctx.league_slug = ctx.partita["league_slug"]
     ctx.league_name = ctx.partita["league_name"]
 
-    gist_ok, ctx.state = gist.leggi_stato_da_gist()
+    gist_ok, ctx.state = _leggi_stato()
     if not gist_ok:
         # Stato illeggibile per errore di rete/API: partire con uno stato
         # vergine rimanderebbe tutti i messaggi già pubblicati. Meglio uscire.
@@ -84,38 +161,37 @@ def avvia_ciclo_partita():
                 continue
             if flow is Flow.STOP:
                 return
-            phase_photo.tick(ctx)            # avvisi foto per HALF/END/FULL TIME
-            try:
-                lineup.announce_lineup(ctx)  # Italia: STARTING XI (anche prima del via)
-            except Exception as e:
-                log_line("WARN", "GRAPHICS", f"STARTING XI saltata: {e}")
-            deferred.send_due_stats(ctx)
-            flow = phases.wait_for_kickoff(ctx)
+            # Ogni gestore e' isolato: se uno va in errore a ogni giro, gli altri (e la
+            # FINE PARTITA) vanno avanti lo stesso.
+            _step(ctx, "Foto di fase", phase_photo.tick)   # avvisi foto per HALF/END/FULL TIME
+            _step(ctx, "STARTING XI", lineup.announce_lineup)  # Italia (anche prima del via)
+            _step(ctx, "Stats in attesa", deferred.send_due_stats)
+            flow = _step(ctx, "Attesa calcio d'inizio", phases.wait_for_kickoff)
             if flow is Flow.CONTINUE:
                 continue
             if flow is Flow.STOP:
                 return
-            deferred.retry_cancel_message(ctx)
-            phases.announce_kickoff(ctx)
-            goals.catch_up_goals(ctx)
-            phases.announce_halftime(ctx)
-            phases.announce_second_half(ctx)
-            phases.announce_extra_time(ctx)
-            phases.announce_shootout(ctx)
-            flow = goals.handle_goals(ctx)
+            _step(ctx, "Annullamento gol", deferred.retry_cancel_message)
+            _step(ctx, "INIZIO PARTITA", phases.announce_kickoff)
+            _step(ctx, "Recupero gol", goals.catch_up_goals)
+            _step(ctx, "HALF TIME", phases.announce_halftime)
+            _step(ctx, "SECONDO TEMPO", phases.announce_second_half)
+            _step(ctx, "SUPPLEMENTARI", phases.announce_extra_time)
+            _step(ctx, "RIGORI", phases.announce_shootout)
+            flow = _step(ctx, "Gol", goals.handle_goals)
             if flow is Flow.CONTINUE:
                 continue
             if flow is Flow.STOP:
                 return
-            flow = finish.handle_finish(ctx)
+            flow = _step(ctx, "FINE PARTITA", finish.handle_finish)
             if flow is Flow.CONTINUE:
                 continue
             if flow is Flow.STOP:
                 return
-            goals.fix_scorers(ctx)
-            substitutions.handle_substitutions(ctx)
-            incidents.announce_red_cards(ctx)
-            incidents.announce_failed_penalties(ctx)
+            _step(ctx, "Marcatori", goals.fix_scorers)
+            _step(ctx, "Cambi", substitutions.handle_substitutions)
+            _step(ctx, "Espulsioni", incidents.announce_red_cards)
+            _step(ctx, "Rigori sbagliati", incidents.announce_failed_penalties)
 
         except Exception as e:
             log_line("ERROR", "SYSTEM", f"Ciclo live fallito: {e}")
