@@ -1155,11 +1155,20 @@ def ready(kind: str, **kwargs) -> bool:
 
 
 def holding() -> bool:
-    return DESK is not None and DESK.holding()
+    try:
+        return DESK is not None and DESK.holding()
+    except Exception as exc:
+        log_line("WARN", "PHOTO", f"Stato attesa foto illeggibile: {type(exc).__name__}: {exc}")
+        return False
 
 
 def layers_for(kind: str, **kwargs) -> Path | None:
-    return desk().layers_for(kind, **kwargs)
+    """Foto confermata per la fase; qualsiasi problema = nessuna foto (il live va avanti)."""
+    try:
+        return desk().layers_for(kind, **kwargs)
+    except Exception as exc:
+        log_line("WARN", "PHOTO", f"Foto di fase ignorata: {type(exc).__name__}: {exc}")
+        return None
 
 
 def final_text(kind: str, text: str, **kwargs) -> bool:
