@@ -203,8 +203,14 @@ def _fine_model():
     if _fine_session is None:
         if _session is None:
             _quiet_onnxruntime()
+        import onnxruntime as ort
         from rembg import new_session
-        _fine_session = new_session(FINE_MODEL)
+        # Niente riserva di memoria di onnxruntime: picco ~20% piu' basso (7,7 -> 6,2 GB a foto)
+        # e la memoria torna libera dopo ogni foto. Provato: anche un po' piu' veloce.
+        opts = ort.SessionOptions()
+        opts.enable_cpu_mem_arena = False
+        opts.enable_mem_pattern = False
+        _fine_session = new_session(FINE_MODEL, sess_opts=opts)
     return _fine_session
 
 

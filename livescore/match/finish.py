@@ -18,6 +18,9 @@ from livescore.state import gist
 from livescore.telegram import api as tg
 
 
+# Tentativi di invio della FINE PARTITA (uno a ciclo, ~15 s) prima di chiudere comunque.
+FT_SEND_ATTEMPTS = 40
+
 def handle_finish(ctx: MatchContext) -> Flow | None:
     """Fine partita: messaggio finale, statistiche e chiusura."""
     # --- Fine partita ---
@@ -184,11 +187,19 @@ def handle_finish(ctx: MatchContext) -> Flow | None:
                 extra_time=went_extra_time and not has_shootout) is not None
 
             if not ft_sent:
-                log_line("RETRY", "TELEGRAM", "FINE PARTITA non inviata; nuovo tentativo al prossimo ciclo")
-                time.sleep(ctx.sleep_time)
-                return Flow.CONTINUE
-
-            log_line("EVENT", "MATCH", f"FINE PARTITA | {ctx.home_name} {ctx.g_home}-{ctx.g_away} {ctx.away_name} | Telegram inviato")
+                # Telegram giu' o messaggio rifiutato sempre: si riprova per ~10 minuti, poi il live
+                # si chiude lo stesso (stats e reset), invece di restare acceso per ore.
+                failures = ctx.state.get("ft_send_failures", 0) + 1
+                ctx.state["ft_send_failures"] = failures
+                ctx.state_changed = True
+                if failures < FT_SEND_ATTEMPTS:
+                    log_line("RETRY", "TELEGRAM", f"FINE PARTITA non inviata; nuovo tentativo al prossimo ciclo "
+                             f"({failures}/{FT_SEND_ATTEMPTS})")
+                    time.sleep(ctx.sleep_time)
+                    return Flow.CONTINUE
+                log_line("ERROR", "TELEGRAM", f"FINE PARTITA non inviata dopo {failures} tentativi; chiudo lo stesso")
+            else:
+                log_line("EVENT", "MATCH", f"FINE PARTITA | {ctx.home_name} {ctx.g_home}-{ctx.g_away} {ctx.away_name} | Telegram inviato")
             # Persisti SUBITO: se il bot muore durante l'attesa delle stats,
             # al riavvio il messaggio finale non verrà reinviato.
             ctx.state["sent_periods"].append("FT")
@@ -201,31 +212,37 @@ def handle_finish(ctx: MatchContext) -> Flow | None:
             log_line("WAIT", "STATS", f"FINE PARTITA | generazione tra {settings.STATS_DELAY_SECONDS}s")
             for _ in range(settings.STATS_DELAY_SECONDS // 5):
                 time.sleep(5)
-            data_fresh = espn_client.fetch_evento(ctx.event_id, ctx.league_slug) or ctx.data
-            _ftp_h, _ftp_a = espn_parser._rigori_icone(data_fresh, ctx.events, ctx.home_id, ctx.away_id,
-                                           ctx.home_name_raw, ctx.away_name_raw)
-            ft_pen_home = _ftp_h.count(E_PEN_OK)
-            ft_pen_away = _ftp_a.count(E_PEN_OK)
-            png_path = stats_job.recupera_e_genera_stats_html(data_fresh, ctx.home_id, ctx.away_id,
-                                                     ctx.home_name_raw, ctx.away_name_raw, ctx.g_home, ctx.g_away,
-                                                     "FT", ctx.league_name, league_slug=ctx.league_slug,
-                                                     pen_home=ft_pen_home, pen_away=ft_pen_away,
-                                                     event_id=ctx.event_id)
-            # Il bot sta per spegnersi: niente "prossimo ciclo" che possa
-            # ritentare da solo, quindi ritento qui sul posto prima di
-            # rinunciare, invece di segnare le stats come inviate a prescindere.
-            ft_stats_ok = False
-            for _attempt in range(5):
-                if tg.send_telegram_stats_photo(png_path, "FT", f"{ctx.e_comp} {ctx.hashtag}"):
-                    ft_stats_ok = True
-                    break
-                log_line("RETRY", "STATS", f"FINE PARTITA non inviate | tentativo {_attempt + 1}/5 | attesa 10s")
-                time.sleep(10)
-            if ft_stats_ok:
-                log_line("OK", "STATS", "FINE PARTITA | foto Telegram inviata")
-                ctx.state["sent_stats"].append("FT")
-            else:
-                log_line("ERROR", "STATS", "FINE PARTITA non inviate dopo 5 tentativi; proseguo con lo spegnimento")
+            # Qualsiasi errore qui (ESPN, grafica, Telegram) non deve impedire la chiusura:
+            # senza questo il ciclo ripeterebbe "stats tra 300s" all'infinito.
+            try:
+                data_fresh = espn_client.fetch_evento(ctx.event_id, ctx.league_slug) or ctx.data
+                _ftp_h, _ftp_a = espn_parser._rigori_icone(data_fresh, ctx.events, ctx.home_id, ctx.away_id,
+                                               ctx.home_name_raw, ctx.away_name_raw)
+                ft_pen_home = _ftp_h.count(E_PEN_OK)
+                ft_pen_away = _ftp_a.count(E_PEN_OK)
+                png_path = stats_job.recupera_e_genera_stats_html(data_fresh, ctx.home_id, ctx.away_id,
+                                                         ctx.home_name_raw, ctx.away_name_raw, ctx.g_home, ctx.g_away,
+                                                         "FT", ctx.league_name, league_slug=ctx.league_slug,
+                                                         pen_home=ft_pen_home, pen_away=ft_pen_away,
+                                                         event_id=ctx.event_id)
+                # Il bot sta per spegnersi: niente "prossimo ciclo" che possa
+                # ritentare da solo, quindi ritento qui sul posto prima di
+                # rinunciare, invece di segnare le stats come inviate a prescindere.
+                ft_stats_ok = False
+                for _attempt in range(5):
+                    if tg.send_telegram_stats_photo(png_path, "FT", f"{ctx.e_comp} {ctx.hashtag}"):
+                        ft_stats_ok = True
+                        break
+                    log_line("RETRY", "STATS", f"FINE PARTITA non inviate | tentativo {_attempt + 1}/5 | attesa 10s")
+                    time.sleep(10)
+                if ft_stats_ok:
+                    log_line("OK", "STATS", "FINE PARTITA | foto Telegram inviata")
+                    ctx.state["sent_stats"].append("FT")
+                else:
+                    log_line("ERROR", "STATS", "FINE PARTITA non inviate dopo 5 tentativi; proseguo con lo spegnimento")
+            except Exception as exc:
+                log_line("ERROR", "STATS", f"FINE PARTITA non generate: {type(exc).__name__}: {exc}; "
+                         "proseguo con lo spegnimento")
             gist.salva_stato_su_gist(ctx.state)
             ctx.state_changed = True
 

@@ -23,7 +23,17 @@ def _cut(source, target, session):
     out.save(target, 'PNG')
 
 
+def _first_to_die():
+    """Linux: se la memoria finisce il sistema uccide per primo questo processo, mai il live."""
+    try:
+        with open('/proc/self/oom_score_adj', 'w') as f:
+            f.write('1000')
+    except OSError:
+        pass
+
+
 def main() -> int:
+    _first_to_die()
     from livescore.graphics import phase_layers
     session = phase_layers._fine_model()
     out = sys.stdout
