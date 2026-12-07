@@ -119,17 +119,22 @@ def find_player(name: str, registry_path: Path | str = REGISTRY_PATH) -> Player 
 
 
 def choose_pose(key: str, requested: str | None = None,
-                available: tuple[str, ...] | None = None) -> str:
+                available: tuple[str, ...] | None = None, player_key: str = "") -> str:
     """Posa richiesta, altrimenti una scelta fissa per evento tra quelle disponibili.
 
     `available` sono le pose che hanno davvero il PNG per quel giocatore e maglia: se la posa
     richiesta (es. salvata prima di un cambio maglia) lì non c'è, si sceglie tra quelle.
+    Con `player_key` (gol veri del live) le pose girano: quella che il giocatore non usa da
+    più tempo (pose_rotation.py).
     """
     if requested and requested not in POSES:
         raise ValueError(f"Posa non valida: {requested}")
     pool = tuple(available) if available else AUTO_POSES
     if requested and (available is None or requested in pool):
         return requested
+    if player_key and key and available:
+        from livescore.graphics import pose_rotation
+        return pose_rotation.pick(player_key, key, pool)
     digest = hashlib.sha256(key.encode("utf-8")).digest()
     return pool[digest[0] % len(pool)]
 
@@ -397,7 +402,8 @@ def render_goal_card(
                      home_name=home_name, away_name=away_name, home_id=home_id,
                      away_id=away_id, kit=kit, suffix=scorer_suffix,
                      competition=competition, assets=asset_dir,
-                     pose=choose_pose(event_key, pose, available_poses(card_player, kit, asset_dir)),
+                     pose=choose_pose(event_key, pose, available_poses(card_player, kit, asset_dir),
+                                      card_player.slug if card_player else ""),
                      home_goals=home_goals, away_goals=away_goals)
     except (OSError, ValueError) as exc:
         raise GoalGraphicUnavailable(str(exc)) from exc
@@ -437,7 +443,8 @@ def render_saved_card(
                      home_name=home_name, away_name=away_name, home_id=home_id,
                      away_id=away_id, kit=kit, saved=True,
                      competition=competition, assets=asset_dir,
-                     pose=choose_pose(event_key, pose, available_poses(player, kit, asset_dir)),
+                     pose=choose_pose(event_key, pose, available_poses(player, kit, asset_dir),
+                                      player.slug if player else ""),
                      home_goals=home_goals, away_goals=away_goals)
     except (OSError, ValueError) as exc:
         raise GoalGraphicUnavailable(str(exc)) from exc
