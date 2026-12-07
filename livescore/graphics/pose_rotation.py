@@ -58,11 +58,23 @@ def _write(snapshot):
     log_line("WARN", "GRAPHICS", "Storico pose non salvato nel Gist (resta in memoria)")
 
 
+def _seed():
+    """Pose già inviate prima della rotazione (data/pose_history_seed.json)."""
+    from pathlib import Path
+    try:
+        path = Path(__file__).resolve().parents[2] / "data" / "pose_history_seed.json"
+        players = json.loads(path.read_text(encoding="utf-8")).get("players") or {}
+        return {k: list(v) for k, v in players.items()}
+    except (OSError, ValueError):
+        return {}
+
+
 def _load():
     global _data
     if _data is None:
         _data = _read()
-        _data.setdefault("players", {})
+        if not _data.get("players"):           # nessuno storico nel Gist: si parte dalle pose già inviate
+            _data["players"] = _seed()
         _data.setdefault("events", {})
     return _data
 

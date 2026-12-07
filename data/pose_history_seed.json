@@ -1,0 +1,15 @@
+{
+  "_nota": "Pose dei gol già inviate sul canale (ultime 5 partite, 22/11-06/12/2026), dalla più vecchia. Si usano solo finché nel Gist non c'è lo storico.",
+  "players": {
+    "nick_woltemade": ["scream", "pointing"],
+    "teun_koopmeiners": ["point_sky"],
+    "juan_david_cabal": ["pointing"],
+    "randal_kolo_muani": ["point_sky", "arms_crossed"],
+    "andrea_cambiaso": ["shush"],
+    "jeff_ekhator": ["point_sky"],
+    "francisco_conceicao": ["arms_crossed"],
+    "jeremie_boga": ["scream", "scream"],
+    "douglas_luiz": ["shush"],
+    "kerim_alajbegovic": ["arms_crossed"]
+  }
+}

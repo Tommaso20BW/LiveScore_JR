@@ -39,6 +39,14 @@ class PoseRotationTests(unittest.TestCase):
         with patch.object(pose_rotation, '_read', return_value={'players': {'kenan_yildiz': ['scream', 'pointing']}}):
             self.assertEqual(goal.choose_pose('m9|1_0', None, pool, 'kenan_yildiz'), 'arms_crossed')
 
+    def test_pose_gia_inviate_sul_canale(self):
+        """Senza storico nel Gist si parte dalle pose delle ultime partite: Woltemade ha già fatto
+        Urlo e Indica, Boga due volte Urlo."""
+        pool = ('arms_crossed', 'pointing', 'scream', 'point_sky', 'shush')
+        got = {goal.choose_pose(f'w{i}|1_0', None, pool, 'nick_woltemade') for i in range(3)}
+        self.assertEqual(got, {'arms_crossed', 'point_sky', 'shush'})
+        self.assertNotEqual(goal.choose_pose('b1|1_0', None, pool, 'jeremie_boga'), 'scream')
+
 
 if __name__ == '__main__':
     unittest.main()
